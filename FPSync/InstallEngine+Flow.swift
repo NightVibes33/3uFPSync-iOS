@@ -7,6 +7,13 @@ import IDevice
 // afsync.rs/.sig → FinishedSyncingMetadata → IPA repersonalize (for imported
 // IPAs) → upload to /PublicStaging → InstallationProxy install.
 
+private final class StreamWatchFlag {
+    private let lock = NSLock()
+    private var stoppedFlag = false
+    func stop() { lock.lock(); stoppedFlag = true; lock.unlock() }
+    var stopped: Bool { lock.lock(); defer { lock.unlock() }; return stoppedFlag }
+}
+
 private struct InstallFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -119,12 +126,12 @@ extension InstallEngine {
                                                name: "com.apple.atc.shim.remote", log: log) else {
                 throw InstallFailure(message: "RSD 没有公布 com.apple.atc.shim.remote")
             }
-            var atcStream: OpaquePointer? = nil
-            if let err = adapter_connect(adapter, atcPort, &atcStream) {
+            var atcStreamRaw: OpaquePointer? = nil
+            if let err = adapter_connect(adapter, atcPort, &atcStreamRaw) {
                 throw ffiFailure(err)
             }
-            guard let atcStream else { throw InstallFailure(message: "ATC 流句柄为空") }
-            defer { idevice_stream_free(atcStream) }
+            guard let atcStream = atcStreamRaw else { throw InstallFailure(message: "ATC 流句柄为空") }
+            defer { if let atcStreamRaw { idevice_stream_free(atcStreamRaw) } }
 
             let atcConnection = AtcConnection(adapterStream: atcStream, log: log)
             let atcResult = AtcHandshake.run(connection: atcConnection, grappa: step2.grappa,
@@ -240,16 +247,9 @@ extension InstallEngine {
 
             // MARK: - Install
             stageEvent(.install, "正在安装…")
-            var installProxy: OpaquePointer? = nil
-            if let err = installation_proxy_connect_rsd(adapter, handshake, &installProxy) {
-                throw ffiFailure(err)
-            }
-            guard let installProxy else { throw InstallFailure(message: "InstallationProxy 句柄为空") }
-            defer { installation_proxy_client_free(installProxy) }
-
-            if let err = remotePath.withCString({ installation_proxy_install(installProxy, $0, nil) }) {
-                throw ffiFailure(err)
-            }
+            try installPackageRaw(adapter: adapter, handshake: handshake,
+                                  remotePath: remotePath, cancelToken: cancelToken,
+                                  log: log, onProgress: { onEvent(.progress($0)) })
             log("installd 安装完成")
 
             stageEvent(.finished, "安装完成")
@@ -261,6 +261,111 @@ extension InstallEngine {
             }
             finishFailure(error)
         }
+    }
+
+    // MARK: - Raw InstallationProxy
+
+    /// Own InstallationProxy client over the RSD shim so progress, errors and
+    /// timeouts are visible (the FFI's blocking install hides all of them).
+    private static func installPackageRaw(adapter: OpaquePointer, handshake: OpaquePointer,
+                                          remotePath: String, cancelToken: CancelToken,
+                                          log: @escaping (String) -> Void,
+                                          onProgress: @escaping (Double) -> Void) throws {
+        let candidateNames = ["com.apple.mobile.installation_proxy.shim.remote",
+                              "com.apple.mobile.installation_proxy"]
+        var port: UInt16? = nil
+        for name in candidateNames {
+            if let found = silentRSDServicePort(handshake: handshake, name: name) {
+                port = found
+                log("RSD \(name) port=\(found)")
+                break
+            }
+        }
+        guard let port else { throw InstallFailure(message: "RSD 没有公布 installation_proxy 服务") }
+
+        var streamRaw: OpaquePointer? = nil
+        if let err = adapter_connect(adapter, port, &streamRaw) {
+            throw ffiFailure(err)
+        }
+        guard let stream = streamRaw else { throw InstallFailure(message: "InstallationProxy 流句柄为空") }
+        defer { idevice_stream_free(stream) }
+
+        let connection = AtcConnection(adapterStream: stream, log: log)
+        switch AtcHandshake.performRSDCheckin(connection: connection, label: "3uFPSync",
+                                              cancelToken: cancelToken, timeout: 15, log: log) {
+        case .failure(let failure):
+            throw InstallFailure(message: failure.message)
+        case .success:
+            break
+        }
+
+        let timeout: TimeInterval = 180
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let watchFlag = StreamWatchFlag()
+        DispatchQueue.global(qos: .utility).async {
+            while !watchFlag.stopped {
+                if cancelToken.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
+                    connection.forceClose()
+                    break
+                }
+                usleep(200_000)
+            }
+        }
+        defer { watchFlag.stop() }
+
+        let command: [String: Any] = [
+            "Command": "Install",
+            "ClientOptions": [String: Any](),
+            "PackagePath": remotePath,
+        ]
+        if let error = connection.sendBigEndianPlist(command) {
+            throw InstallFailure(message: "发送 Install 命令失败：\(error)")
+        }
+        log("已发送 Install 命令，等待 installd 返回…")
+
+        while true {
+            if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+            if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
+                throw InstallFailure(message: "安装超时（\(Int(timeout)) 秒）")
+            }
+            switch connection.nextBigEndianFrame() {
+            case .failure(let message):
+                if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+                if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
+                    throw InstallFailure(message: "安装超时（\(Int(timeout)) 秒）")
+                }
+                throw InstallFailure(message: "读取 installd 回复失败：\(message)")
+            case .frame(let reply):
+                log("installd ← \(reply)")
+                if let description = reply["ErrorDescription"] as? String {
+                    throw InstallFailure(message: "安装失败：\(description)")
+                }
+                if let error = reply["Error"], !(error is NSNull) {
+                    let text = (reply["ErrorString"] as? String) ?? "\(error)"
+                    throw InstallFailure(message: "安装失败：\(text)")
+                }
+                let status = reply["Status"] as? String
+                if let percent = (reply["PercentComplete"] as? NSNumber)?.doubleValue {
+                    onProgress(min(1, max(0, percent / 100.0)))
+                }
+                if status == "Complete" {
+                    onProgress(1)
+                    return
+                }
+            }
+        }
+    }
+
+    private static func silentRSDServicePort(handshake: OpaquePointer, name: String) -> UInt16? {
+        var info: UnsafeMutablePointer<CRsdService>? = nil
+        let err = name.withCString { rsd_get_service_info(handshake, $0, &info) }
+        if let err {
+            idevice_error_free(err)
+            return nil
+        }
+        guard let info else { return nil }
+        defer { rsd_free_service(info) }
+        return info.pointee.port
     }
 
     // MARK: - Device info

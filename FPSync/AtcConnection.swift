@@ -301,34 +301,12 @@ enum AtcHandshake {
         // 0. RSD shim services require RSDCheckin before they speak the
         // service protocol (4-byte big-endian length + XML plist).
         if let label = rsdCheckinLabel {
-            log("RSDCheckin → \(label)")
-            let request: [String: Any] = [
-                "Label": label,
-                "ProtocolVersion": "2",
-                "Request": "RSDCheckin",
-            ]
-            if let error = connection.sendBigEndianPlist(request) {
-                return .failure(Failure(message: "发送 RSDCheckin 失败：\(error)"))
-            }
-            switch readCheckinReply(connection: connection, cancelToken: cancelToken,
-                                    deadline: deadline, timeout: timeout) {
-            case .failure(let failure):
+            let checkin = performRSDCheckin(connection: connection, label: label,
+                                            cancelToken: cancelToken, deadline: deadline,
+                                            timeout: timeout, log: log)
+            if case .failure(let failure) = checkin {
                 return .failure(failure)
-            case .success(let reply):
-                if let request = reply["Request"] as? String, request != "RSDCheckin" {
-                    return .failure(Failure(message: "RSDCheckin 回复异常：Request=\(request)"))
-                }
             }
-            switch readCheckinReply(connection: connection, cancelToken: cancelToken,
-                                    deadline: deadline, timeout: timeout) {
-            case .failure(let failure):
-                return .failure(failure)
-            case .success(let reply):
-                if let request = reply["Request"] as? String, request != "StartService" {
-                    return .failure(Failure(message: "RSD 服务启动回复异常：Request=\(request)"))
-                }
-            }
-            log("RSDCheckin 完成")
         }
 
         // 1. Startup pump. The last message of the check-in burst is SyncAllowed.
@@ -449,6 +427,51 @@ enum AtcHandshake {
                 break
             }
         }
+        return .success(())
+    }
+
+    /// RSDCheckin handshake for any RSD shim service connection.
+    static func performRSDCheckin(connection: AtcConnection, label: String,
+                                  cancelToken: CancelToken, timeout: TimeInterval = 15,
+                                  log: @escaping (String) -> Void) -> Result<Void, Failure> {
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        return performRSDCheckin(connection: connection, label: label,
+                                 cancelToken: cancelToken, deadline: deadline,
+                                 timeout: timeout, log: log)
+    }
+
+    static func performRSDCheckin(connection: AtcConnection, label: String,
+                                  cancelToken: CancelToken, deadline: TimeInterval,
+                                  timeout: TimeInterval,
+                                  log: @escaping (String) -> Void) -> Result<Void, Failure> {
+        log("RSDCheckin → \(label)")
+        let request: [String: Any] = [
+            "Label": label,
+            "ProtocolVersion": "2",
+            "Request": "RSDCheckin",
+        ]
+        if let error = connection.sendBigEndianPlist(request) {
+            return .failure(Failure(message: "发送 RSDCheckin 失败：\(error)"))
+        }
+        switch readCheckinReply(connection: connection, cancelToken: cancelToken,
+                                deadline: deadline, timeout: timeout) {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let reply):
+            if let request = reply["Request"] as? String, request != "RSDCheckin" {
+                return .failure(Failure(message: "RSDCheckin 回复异常：Request=\(request)"))
+            }
+        }
+        switch readCheckinReply(connection: connection, cancelToken: cancelToken,
+                                deadline: deadline, timeout: timeout) {
+        case .failure(let failure):
+            return .failure(failure)
+        case .success(let reply):
+            if let request = reply["Request"] as? String, request != "StartService" {
+                return .failure(Failure(message: "RSD 服务启动回复异常：Request=\(request)"))
+            }
+        }
+        log("RSDCheckin 完成")
         return .success(())
     }
 
