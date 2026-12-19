@@ -8,9 +8,7 @@
 2. **内置回环**：App 自带 packet tunnel 回环扩展（`FPSyncTunnel`），把 `10.7.0.1` 反射到本机 `10.7.1.1`，不依赖 LocalDevVPN / StikDebug 等外部 App；外部回环仍可继续使用。
 3. **授权同步**：经 RSD 读取设备信息（UDID、FairPlay 证书、设备类型）→ 3u step2 → ATC `RequestingSync`/`ReadyForSync` → 读取 `/AirFair/sync/afsync.rq(.sig)` → 3u step3 → 写回 `afsync.rs(.sig)` → `FinishedSyncingMetadata`。
 4. **安装内置 LocalDevVPN**：内置上游的 `LocalDevVPN_1.3.0.c1f2.ipa`（已针对 3u 授权重新个性化），完成授权同步后上传到 `/PublicStaging` 并通过 InstallationProxy 安装。
-5. **安装任意 IPA**：从文件 App 选择 `.ipa`：
-   - 由 3u/c1f2 凭证加密的 App Store 加密 IPA：自动解析并重写所有 `SC_Info/*.sinf`（selector 改为 `e3cfae50`/`00000002`，buyer 改为 `Anonymous`，priv 解密校验后用 c1f2 重加密），其他条目原样复制，然后上传安装。
-   - 已解密 / 无 SINF 的 IPA：原样透传并通过 InstallationProxy 安装（需有效签名）。
+5. **安装 App Store 下架的任意加密 IPA**：从文件 App 选择 `.ipa`（必须是由 3u/c1f2 凭证加密、包含 `SC_Info/*.sinf` 的 App Store 加密包）：自动解析并重写所有 `SC_Info/*.sinf`（selector 改为 `e3cfae50`/`00000002`，buyer 改为 `Anonymous`，priv 解密校验后用 c1f2 重加密），其他条目原样复制，然后上传并通过 InstallationProxy 安装。**未加密或已解密的 IPA 会被拒绝，不提供安装服务。**
 6. **日志**：安装日志支持查看、复制与导出 txt，带版本/系统/配对方式/隧道/回环头信息。
 
 ## 界面
@@ -27,7 +25,7 @@ Apple 原生 SwiftUI：底部「安装 / 设置」两个标签页；安装页提
 ## 已知限制
 
 - 完整授权与安装需要**远程配对记录**（RPPairing）：iOS 27 无线自配对或导入远程配对文件；传统 lockdown 配对文件仅保留读取能力，无法完成安装流程。
-- 加密 IPA 的 SINF 必须是用 `c1f2` 凭证加密的包（3uTools 体系）；其它账号凭证加密的 IPA 会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」。已解密 / 无 SINF 的 IPA 可透传安装，但仍需有效签名。
+- 只支持 App Store 下架的加密 IPA：SINF 必须由 `c1f2` 凭证加密（3uTools 体系）；其它账号凭证加密的 IPA 会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」，未加密 / 已解密（无 SINF）的 IPA 会提示「仅支持 App Store 下架的加密 IPA；未加密或已解密的 IPA 不提供安装」。
 - 依赖 3u 服务端 `a2-s.3u.com` 的 step2 / step3 接口可用；设备授权写入后 keybag 条目与重打包 selector 匹配才能安装成功。
 - 首次打开内置回环需要在系统弹窗允许 VPN 配置；未签名 IPA 重新签名时必须带上文 entitlements。
 

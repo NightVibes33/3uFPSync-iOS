@@ -137,6 +137,10 @@ private func makeStoredZip(names: [String]) -> Data {
     return out
 }
 
+private func tempDirForTests() -> URL {
+    URL(fileURLWithPath: NSTemporaryDirectory())
+}
+
 private func runTests() throws {
     let repoRoot = URL(fileURLWithPath: FileManager.default.currentDirectoryPath)
     let sampleURL = repoRoot.appendingPathComponent("Resources/LocalDevVPN_1.3.0.c1f2.ipa")
@@ -223,6 +227,18 @@ private func runTests() throws {
 
     expectThrows("truncated SINF rejected") {
         _ = try SINFProcessor.process(sinfData: Data(inputSINF.prefix(40)), credentialHex: IPAPersonalizer.credentialHex, log: { _ in })
+    }
+
+    // 未加密 / 已解密（无 SINF）IPA 必须拒绝
+    let noSinfURL = tempDirForTests().appendingPathComponent("fpsync-ipa-nosinf-\(UUID().uuidString).ipa")
+    defer { try? FileManager.default.removeItem(at: noSinfURL) }
+    try makeStoredZip(names: ["Payload/Test.app/Info.plist"]).write(to: noSinfURL)
+    do {
+        _ = try IPAPersonalizer.personalize(ipaURL: noSinfURL, outputURL: outputURL, log: { _ in })
+        failures += 1
+        print("FAIL - unencrypted IPA should be rejected")
+    } catch {
+        expect(error.localizedDescription.contains("不提供安装"), "unencrypted IPA rejected")
     }
 
     // ZIP 异常路径：路径穿越与重复条目必须拒绝

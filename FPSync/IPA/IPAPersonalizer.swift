@@ -17,6 +17,7 @@ enum IPAPersonalizerError: LocalizedError {
     case unsupported(String)
     case sinfMalformed(String)
     case sinfNotC1F2
+    case unencryptedIPA
     case cryptoFailed(String)
     case ioFailed(String)
 
@@ -38,6 +39,8 @@ enum IPAPersonalizerError: LocalizedError {
             return "SINF 结构无效：\(message)"
         case .sinfNotC1F2:
             return "该 IPA 的 SINF 不是 c1f2 凭证加密"
+        case .unencryptedIPA:
+            return "仅支持 App Store 下架的加密 IPA；未加密或已解密的 IPA 不提供安装"
         case .cryptoFailed(let message):
             return "AES/MD5 加解密失败：\(message)"
         case .ioFailed(let message):
@@ -52,8 +55,8 @@ enum IPAPersonalizer {
     private static let maxSINFBytes = 16 * 1024 * 1024
     private static let maxInfoPlistBytes = 8 * 1024 * 1024
 
-    /// 将任意 c1f2 凭证加密的 IPA 的 SINF 重新个性化到目标 selector；
-    /// 无 SINF 的 IPA 原样复制。同步执行，调用方应在后台队列调用。
+    /// 将 App Store 加密 IPA（SINF 由 c1f2 凭证加密）重新个性化到目标 selector。
+    /// 未加密 / 已解密（无 SINF）的 IPA 会被拒绝。同步执行，调用方应在后台队列调用。
     static func personalize(ipaURL: URL, outputURL: URL, log: @escaping (String) -> Void) throws -> IPAPersonalizeResult {
         log("打开 IPA：\(ipaURL.lastPathComponent)")
         let archive: ZipArchive
@@ -93,12 +96,11 @@ enum IPAPersonalizer {
 
         let metadata = readInfoPlistMetadata(from: archive, log: log)
 
-        if sinfIndices.isEmpty {
-            log("IPA 中没有 SINF（已解密或未加密），原样透传")
-            try ZipArchive.passThrough(archive: archive, outputURL: outputURL)
-        } else {
-            try ZipArchive.writeRewritten(archive: archive, replacements: replacements, outputURL: outputURL, log: log)
+        guard !sinfIndices.isEmpty else {
+            log("IPA 中没有 SINF：拒绝安装未加密 / 已解密的 IPA")
+            throw IPAPersonalizerError.unencryptedIPA
         }
+        try ZipArchive.writeRewritten(archive: archive, replacements: replacements, outputURL: outputURL, log: log)
         log("已输出：\(outputURL.path)")
 
         return IPAPersonalizeResult(

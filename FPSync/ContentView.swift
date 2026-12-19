@@ -321,7 +321,7 @@ struct InstallView: View {
                     VStack(alignment: .leading, spacing: 4) {
                         Text("安装 IPA 文件")
                             .font(.cardTitle)
-                        Text("选择 App Store 已下架的加密 IPA（需 3u/c1f2 凭证加密）或任意已签名 IPA，自动完成授权同步、SINF 处理、上传与安装。")
+                        Text("选择 App Store 已下架的加密 IPA（需 3u/c1f2 凭证加密）；未加密或已解密的 IPA 不提供安装。自动完成授权同步、SINF 处理、上传与安装。")
                             .font(.cardBody)
                             .foregroundStyle(.secondary)
                             .fixedSize(horizontal: false, vertical: true)
