@@ -1,7 +1,5 @@
 # 3uFPSync-iOS
 
-3uFPSync 的手机端安装器：在手机上完成设备配对、内置回环、3u AirFair 授权同步与 IPA 安装。当前版本 `1.0.0(3)`，Bundle ID `com.sociart.fpsync`，最低 iOS 17.0，显示名 `3uFPSync-iOS`。
-
 ## 功能
 
 1. **配对**：支持无线自配对（iOS 27，配对码显示在 App 与灵动岛）或导入远程配对文件（RPPairing）。
