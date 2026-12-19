@@ -352,6 +352,38 @@ struct SettingsView: View {
                 Text("iOS 17 或更高版本")
                     .foregroundStyle(.secondary)
             }
+            LabeledContent("作者") {
+                Text("soci-art")
+                    .foregroundStyle(.secondary)
+            }
+            Link(destination: URL(string: "https://github.com/soci-art/3uFPSync-iOS")!) {
+                HStack(spacing: 6) {
+                    Text("项目仓库")
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Text("soci-art/3uFPSync-iOS")
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("项目仓库 soci-art/3uFPSync-iOS，点击打开 GitHub")
+            Link(destination: URL(string: "https://github.com/khanhduytran0/3uFPSync")!) {
+                HStack(spacing: 6) {
+                    Text("上游项目")
+                        .foregroundStyle(.primary)
+                    Spacer(minLength: 8)
+                    Text("khanhduytran0/3uFPSync")
+                        .foregroundStyle(.secondary)
+                    Image(systemName: "arrow.up.right")
+                        .font(.caption.weight(.semibold))
+                        .foregroundStyle(Theme.accent)
+                }
+                .contentShape(Rectangle())
+            }
+            .accessibilityLabel("上游项目 khanhduytran0/3uFPSync，点击打开 GitHub")
         } header: {
             Text("关于")
         } footer: {
