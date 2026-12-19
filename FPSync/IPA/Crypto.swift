@@ -27,7 +27,8 @@ enum SINFKeybagCrypto {
         }
         if data.isEmpty { return Data() }
         #if canImport(CommonCrypto)
-        var output = Data(count: data.count)
+        let byteCount = data.count
+        var output = Data(count: byteCount)
         var moved = 0
         var status: CCCryptorStatus = 0
         key.withUnsafeBytes { keyRaw in
@@ -43,16 +44,16 @@ enum SINFKeybagCrypto {
                             key.count,
                             ivRaw.baseAddress,
                             inRaw.baseAddress,
-                            data.count,
+                            byteCount,
                             outRaw.baseAddress,
-                            output.count,
+                            byteCount,
                             &moved
                         )
                     }
                 }
             }
         }
-        guard status == kCCSuccess, moved == data.count else {
+        guard status == kCCSuccess, moved == byteCount else {
             throw IPAPersonalizerError.cryptoFailed("CCCrypt 返回状态 \(status)")
         }
         return output
