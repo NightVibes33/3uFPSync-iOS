@@ -247,14 +247,21 @@ extension InstallEngine {
 
             // MARK: - Install
             stageEvent(.install, "正在安装…")
-            try installPackageRaw(adapter: adapter, handshake: handshake,
-                                  remotePath: remotePath, cancelToken: cancelToken,
-                                  log: log, onProgress: { onEvent(.progress($0)) })
-            log("installd 安装完成")
+            let skipped = try installPackageRaw(adapter: adapter, handshake: handshake,
+                                                remotePath: remotePath, bundleIdentifier: bundleID,
+                                                cancelToken: cancelToken, log: log,
+                                                onProgress: { onEvent(.progress($0)) })
+            if skipped {
+                log("设备上已安装 \(appName)，跳过重复安装")
+            } else {
+                log("installd 安装完成")
+            }
 
-            stageEvent(.finished, "安装完成")
+            stageEvent(.finished, skipped ? "已安装" : "安装完成")
             onEvent(.finished(InstallReport(appName: appName, bundleIdentifier: bundleID,
-                                            installed: true, message: "\(appName) 已安装")))
+                                            installed: true,
+                                            message: skipped ? "\(appName) 已安装，已跳过重复安装"
+                                                             : "\(appName) 已安装")))
         } catch {
             if !(error is InstallFailure) || (error as? InstallFailure)?.message != "已取消" {
                 log("阶段 \(stage.rawValue) 出错：\(error.localizedDescription)")
@@ -267,10 +274,12 @@ extension InstallEngine {
 
     /// Own InstallationProxy client over the RSD shim so progress, errors and
     /// timeouts are visible (the FFI's blocking install hides all of them).
+    /// Returns true when the app was already installed and installation was skipped.
     private static func installPackageRaw(adapter: OpaquePointer, handshake: OpaquePointer,
-                                          remotePath: String, cancelToken: CancelToken,
+                                          remotePath: String, bundleIdentifier: String?,
+                                          cancelToken: CancelToken,
                                           log: @escaping (String) -> Void,
-                                          onProgress: @escaping (Double) -> Void) throws {
+                                          onProgress: @escaping (Double) -> Void) throws -> Bool {
         let candidateNames = ["com.apple.mobile.installation_proxy.shim.remote",
                               "com.apple.mobile.installation_proxy"]
         var port: UInt16? = nil
@@ -313,45 +322,100 @@ extension InstallEngine {
         }
         defer { watchFlag.stop() }
 
-        let command: [String: Any] = [
-            "Command": "Install",
+        func readReply(deadline: TimeInterval) throws -> [String: Any] {
+            while true {
+                if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+                if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
+                    throw InstallFailure(message: "等待 installd 回复超时")
+                }
+                switch connection.nextBigEndianFrame() {
+                case .failure(let message):
+                    if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+                    if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
+                        throw InstallFailure(message: "等待 installd 回复超时")
+                    }
+                    throw InstallFailure(message: "读取 installd 回复失败：\(message)")
+                case .frame(let reply):
+                    return reply
+                }
+            }
+        }
+
+        // Lookup first: avoid Install failing on an already-present bundle.
+        var alreadyInstalled = false
+        if let bundleID = bundleIdentifier, !bundleID.isEmpty {
+            let lookup: [String: Any] = [
+                "Command": "Lookup",
+                "ClientOptions": [
+                    "ApplicationType": "Any",
+                    "BundleIDs": [bundleID],
+                ],
+            ]
+            if let error = connection.sendBigEndianPlist(lookup) {
+                log("发送 Lookup 失败（继续按未安装处理）：\(error)")
+            } else {
+                do {
+                    let reply = try readReply(deadline: deadline)
+                    if let result = reply["LookupResult"] as? [String: Any],
+                       let installed = result[bundleID] as? [String: Any] {
+                        alreadyInstalled = true
+                        let version = installed["CFBundleShortVersionString"] as? String ?? "?"
+                        let path = installed["Path"] as? String ?? ""
+                        log("设备已安装 \(bundleID) 版本 \(version) \(path)")
+                    } else {
+                        log("设备未安装 \(bundleID)")
+                    }
+                } catch {
+                    log("Lookup 失败（继续按未安装处理）：\(error.localizedDescription)")
+                }
+            }
+        }
+
+        if alreadyInstalled {
+            // Built-in LocalDevVPN: keep the existing installation untouched.
+            if bundleIdentifier == "com.jkcoxson.LocalDevVPN" {
+                onProgress(1)
+                return true
+            }
+            log("改用 Upgrade 命令覆盖已安装的 \(bundleIdentifier ?? "应用")")
+        }
+
+        let command = alreadyInstalled ? "Upgrade" : "Install"
+        let commandPlist: [String: Any] = [
+            "Command": command,
             "ClientOptions": [String: Any](),
             "PackagePath": remotePath,
         ]
-        if let error = connection.sendBigEndianPlist(command) {
-            throw InstallFailure(message: "发送 Install 命令失败：\(error)")
+        if let error = connection.sendBigEndianPlist(commandPlist) {
+            throw InstallFailure(message: "发送 \(command) 命令失败：\(error)")
         }
-        log("已发送 Install 命令，等待 installd 返回…")
+        log("已发送 \(command) 命令，等待 installd 返回…")
 
         while true {
-            if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
-            if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
-                throw InstallFailure(message: "安装超时（\(Int(timeout)) 秒）")
-            }
-            switch connection.nextBigEndianFrame() {
-            case .failure(let message):
-                if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+            let reply: [String: Any]
+            do {
+                reply = try readReply(deadline: deadline)
+            } catch {
                 if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
                     throw InstallFailure(message: "安装超时（\(Int(timeout)) 秒）")
                 }
-                throw InstallFailure(message: "读取 installd 回复失败：\(message)")
-            case .frame(let reply):
-                log("installd ← \(reply)")
-                if let description = reply["ErrorDescription"] as? String {
-                    throw InstallFailure(message: "安装失败：\(description)")
-                }
-                if let error = reply["Error"], !(error is NSNull) {
-                    let text = (reply["ErrorString"] as? String) ?? "\(error)"
-                    throw InstallFailure(message: "安装失败：\(text)")
-                }
-                let status = reply["Status"] as? String
-                if let percent = (reply["PercentComplete"] as? NSNumber)?.doubleValue {
-                    onProgress(min(1, max(0, percent / 100.0)))
-                }
-                if status == "Complete" {
-                    onProgress(1)
-                    return
-                }
+                throw error
+            }
+            log("installd ← \(reply)")
+            if let description = reply["ErrorDescription"] as? String {
+                throw InstallFailure(message: "安装失败：\(description)")
+            }
+            if let error = reply["Error"], !(error is NSNull) {
+                let text = (reply["ErrorString"] as? String) ?? "\(error)"
+                throw InstallFailure(message: "安装失败：\(text)")
+            }
+            let status = reply["Status"] as? String
+            if let percent = (reply["PercentComplete"] as? NSNumber)?.doubleValue {
+                onProgress(min(1, max(0, percent / 100.0)))
+            }
+            if status == "Complete" {
+                onProgress(1)
+                return false
             }
         }
     }
