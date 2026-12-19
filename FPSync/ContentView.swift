@@ -66,14 +66,15 @@ struct InstallView: View {
             .refreshable {
                 model.loopback.refresh()
             }
-            .fileImporter(isPresented: $showIPAImporter,
-                          allowedContentTypes: ipaContentTypes) { result in
-                switch result {
-                case .success(let url):
-                    model.selectIPA(from: url)
-                case .failure(let error):
-                    model.selectionError = "无法选择文件：\(error.localizedDescription)"
-                }
+            .sheet(isPresented: $showIPAImporter) {
+                DocumentPickerView(types: ipaContentTypes,
+                                   allowsMultipleSelection: false,
+                                   asCopy: true,
+                                   onPick: { urls in
+                                       showIPAImporter = false
+                                       if let url = urls.first { model.selectIPA(from: url) }
+                                   },
+                                   onCancel: { showIPAImporter = false })
             }
             .alert("选择 IPA 失败", isPresented: selectionErrorBinding) {
                 Button("好", role: .cancel) { model.selectionError = nil }
@@ -97,7 +98,6 @@ struct InstallView: View {
             types.append(tipa)
         }
         types.append(.data)
-        types.append(.archive)
         return types
     }
 

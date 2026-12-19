@@ -22,14 +22,15 @@ struct SettingsView: View {
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
-            .fileImporter(isPresented: $showPairingImporter,
-                          allowedContentTypes: [.propertyList, .xml, .data]) { result in
-                switch result {
-                case .success(let url):
-                    model.importPairing(from: url)
-                case .failure(let error):
-                    model.importError = "无法选择文件：\(error.localizedDescription)"
-                }
+            .sheet(isPresented: $showPairingImporter) {
+                DocumentPickerView(types: [.propertyList, .xml, .data],
+                                   allowsMultipleSelection: false,
+                                   asCopy: true,
+                                   onPick: { urls in
+                                       showPairingImporter = false
+                                       if let url = urls.first { model.importPairing(from: url) }
+                                   },
+                                   onCancel: { showPairingImporter = false })
             }
             .alert("导入失败", isPresented: importErrorBinding) {
                 Button("好", role: .cancel) { model.importError = nil }
