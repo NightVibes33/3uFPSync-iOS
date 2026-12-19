@@ -67,7 +67,7 @@ struct InstallView: View {
                 model.loopback.refresh()
             }
             .fileImporter(isPresented: $showIPAImporter,
-                          allowedContentTypes: [.item]) { result in
+                          allowedContentTypes: ipaContentTypes) { result in
                 switch result {
                 case .success(let url):
                     model.selectIPA(from: url)
@@ -83,6 +83,22 @@ struct InstallView: View {
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.isInstalling)
             .animation(reduceMotion ? nil : .smooth(duration: 0.25), value: model.report?.installed)
         }
+    }
+
+    /// iOS has no built-in public UTType that document pickers accept for
+    /// `.ipa`; declare one on the fly (same approach TrollStore uses) so the
+    /// Files picker enables IPA files instead of graying them out.
+    private var ipaContentTypes: [UTType] {
+        var types: [UTType] = []
+        if let ipa = UTType(filenameExtension: "ipa", conformingTo: .data) {
+            types.append(ipa)
+        }
+        if let tipa = UTType(filenameExtension: "tipa", conformingTo: .data) {
+            types.append(tipa)
+        }
+        types.append(.data)
+        types.append(.archive)
+        return types
     }
 
     // MARK: Status
