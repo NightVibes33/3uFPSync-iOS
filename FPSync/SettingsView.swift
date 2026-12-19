@@ -57,7 +57,7 @@ struct SettingsView: View {
             Button {
                 showPairingImporter = true
             } label: {
-                settingsRow(symbol: "doc.badge.key",
+                settingsRow(symbol: "doc.badge.plus",
                             tint: Theme.accent,
                             title: "导入配对文件",
                             subtitle: pairingImportSubtitle)
