@@ -59,6 +59,37 @@ final class ProbeModel: ObservableObject {
         }
     }
 
+    /// Adopt a record produced by wireless self-pairing: same validation,
+    /// same file, same detection chain as an imported pairing file.
+    func adoptWirelessPairing(_ data: Data) {
+        guard let kind = ProbeEngine.detectKind(data: data) else {
+            importError = "无线配对拿到的记录不是可识别的配对文件"
+            appendLog("wireless pairing record rejected: unrecognized shape, \(data.count) bytes")
+            return
+        }
+        do {
+            try data.write(to: pairingURL, options: .atomic)
+        } catch {
+            importError = "配对记录保存失败：\(error.localizedDescription)"
+            return
+        }
+        pairingData = data
+        pairingKind = kind
+        pairingName = "无线配对记录"
+        importError = nil
+        steps = [.pairing: .passed("\(kind.rawValue)文件，\(data.count) 字节")]
+        appendLog("wireless pairing record adopted kind=\(kind) bytes=\(data.count)")
+    }
+
+    func clearPairing() {
+        try? FileManager.default.removeItem(at: pairingURL)
+        pairingData = nil
+        pairingKind = nil
+        pairingName = nil
+        steps = [:]
+        appendLog("pairing record cleared")
+    }
+
     func run(peerIP: String, lockdownPort: UInt16, remotePairingPort: UInt16) {
         guard let pairingData, let pairingKind, !isRunning else { return }
         isRunning = true
@@ -90,6 +121,7 @@ final class ProbeModel: ObservableObject {
 
 struct ContentView: View {
     @StateObject private var model = ProbeModel()
+    @StateObject private var wireless = WirelessPairing()
     @AppStorage("peerIP") private var peerIP = "10.7.0.1"
     @AppStorage("lockdownPort") private var lockdownPort = "62078"
     @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
@@ -122,6 +154,10 @@ struct ContentView: View {
             }
             .background(Color(.systemGroupedBackground))
             .navigationTitle("FPSync 探针")
+            .onAppear {
+                wireless.onPaired = { data in model.adoptWirelessPairing(data) }
+                wireless.log = { line in model.appendLog(line) }
+            }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .item]) { result in
                 if case .success(let url) = result { model.importPairing(from: url) }
             }
@@ -278,20 +314,125 @@ struct ContentView: View {
 
     private var pairingCard: some View {
         Card {
-            Button { showImporter = true } label: {
+            VStack(spacing: 0) {
+                wirelessRow
+                Divider().padding(.vertical, 12)
+                Button { showImporter = true } label: {
+                    HStack(spacing: 12) {
+                        Image(systemName: "doc.badge.key.fill")
+                            .font(.title3)
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 32)
+                        VStack(alignment: .leading, spacing: 2) {
+                            Text(model.pairingName ?? "导入配对文件")
+                                .font(.body.weight(.medium))
+                                .foregroundStyle(.primary)
+                            Text(model.pairingKind.map { "\($0.rawValue)文件，点按可更换" }
+                                 ?? "从文件 App 选择配对文件")
+                                .font(.subheadline)
+                                .foregroundStyle(.secondary)
+                        }
+                        Spacer()
+                        Image(systemName: "chevron.right")
+                            .font(.footnote.weight(.semibold))
+                            .foregroundStyle(.tertiary)
+                    }
+                    .wholeFrameTappable()
+                }
+                .buttonStyle(PressableStyle())
+                if model.pairingKind != nil {
+                    Divider().padding(.vertical, 12)
+                    Button(role: .destructive) {
+                        wireless.reset()
+                        model.clearPairing()
+                    } label: {
+                        HStack(spacing: 12) {
+                            Image(systemName: "trash")
+                                .font(.title3)
+                                .frame(width: 32)
+                            Text("清除配对记录")
+                                .font(.body.weight(.medium))
+                            Spacer()
+                        }
+                        .wholeFrameTappable()
+                    }
+                    .buttonStyle(PressableStyle())
+                }
+            }
+        }
+    }
+
+    @ViewBuilder
+    private var wirelessRow: some View {
+        if !WirelessPairing.isSupported {
+            HStack(spacing: 12) {
+                Image(systemName: "wifi.slash")
+                    .font(.title3)
+                    .foregroundStyle(.secondary)
+                    .frame(width: 32)
+                VStack(alignment: .leading, spacing: 2) {
+                    Text("无线配对")
+                        .font(.body.weight(.medium))
+                        .foregroundStyle(.secondary)
+                    Text(WirelessPairing.unsupportedHint)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+                Spacer(minLength: 0)
+            }
+            .wholeFrameTappable()
+        } else if wireless.isRunning {
+            VStack(alignment: .leading, spacing: 8) {
                 HStack(spacing: 12) {
-                    Image(systemName: "doc.badge.key.fill")
+                    ProgressView().frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("正在等待设备连接")
+                            .font(.body.weight(.medium))
+                        Text("去设置 → 隐私与安全性 → 开发者模式，点「\(WirelessPairing.displayName)」配对；配对码也会显示在灵动岛上")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                    Spacer(minLength: 0)
+                }
+                .wholeFrameTappable()
+                if let pin = wireless.pin {
+                    HStack(spacing: 12) {
+                        Image(systemName: "number")
+                            .font(.title3)
+                            .foregroundStyle(Theme.accent)
+                            .frame(width: 32)
+                        Text("配对码")
+                            .font(.body.weight(.medium))
+                        Spacer()
+                        Text(pin)
+                            .font(.title2.weight(.bold).monospacedDigit())
+                    }
+                    .wholeFrameTappable()
+                }
+                Button(role: .destructive) { wireless.cancel() } label: {
+                    Text("取消配对")
+                        .font(.body.weight(.medium))
+                        .wholeFrameTappable()
+                }
+                .buttonStyle(PressableStyle())
+            }
+        } else {
+            Button { wireless.start() } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "wifi")
                         .font(.title3)
                         .foregroundStyle(Theme.accent)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text(model.pairingName ?? "导入配对文件")
+                        Text(model.pairingKind == nil ? "无线配对" : "重新无线配对")
                             .font(.body.weight(.medium))
                             .foregroundStyle(.primary)
-                        Text(model.pairingKind.map { "\($0.rawValue)文件，点按可更换" }
-                             ?? "从文件 App 选择配对文件")
+                        Text(wirelessSubtitle)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
                     Spacer()
                     Image(systemName: "chevron.right")
@@ -301,6 +442,17 @@ struct ContentView: View {
                 .wholeFrameTappable()
             }
             .buttonStyle(PressableStyle())
+        }
+    }
+
+    private var wirelessSubtitle: String {
+        switch wireless.phase {
+        case .paired:
+            return "无线配对完成，记录已保存，可以直接开始检测"
+        case .failed(let message):
+            return "上次失败：\(message)，点按重试"
+        case .idle, .advertising:
+            return "不用电脑、不用配对文件，手机和自己配对（iOS 27）"
         }
     }
 

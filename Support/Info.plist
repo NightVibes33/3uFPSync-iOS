@@ -22,8 +22,14 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>NSBonjourServices</key>
+	<array>
+		<string>_remotepairing-pairable-host._tcp</string>
+	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>经回环隧道连接本机的 lockdown 与 ATC 服务，验证 ATC 是否可达。</string>
+	<string>无线配对时发布本机配对服务，并经回环隧道连接本机的 lockdown 与 ATC 服务，验证 ATC 是否可达。</string>
+	<key>NSSupportsLiveActivities</key>
+	<true/>
 	<key>UIApplicationSceneManifest</key>
 	<dict>
 		<key>UIApplicationSupportsMultipleScenes</key>

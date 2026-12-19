@@ -23,6 +23,7 @@ targets:
     platform: iOS
     sources:
       - path: FPSync
+      - path: Shared
     dependencies:
       - framework: Vendor/IDevice.xcframework
         embed: false
@@ -30,6 +31,9 @@ targets:
       - sdk: libc++.tbd
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
+      - sdk: ActivityKit.framework
+      - target: FPSyncWidgets
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sociart.fpsync
@@ -40,6 +44,28 @@ targets:
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/Frameworks"
+
+  # Live Activity extension: shows the wireless-pairing PIN on the
+  # Dynamic Island / Lock Screen while the user confirms in Settings.
+  FPSyncWidgets:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FPSyncWidgets
+      - path: Shared
+    dependencies:
+      - sdk: ActivityKit.framework
+      - sdk: WidgetKit.framework
+      - sdk: SwiftUI.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sociart.fpsync.widgets
+        PRODUCT_NAME: FPSyncWidgets
+        INFOPLIST_FILE: FPSyncWidgets/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/Frameworks @executable_path/../../Frameworks"
+        SKIP_INSTALL: YES
 
 schemes:
   FPSync:
