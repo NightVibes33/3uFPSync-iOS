@@ -352,8 +352,16 @@ final class InstallViewModel: ObservableObject {
         switch event {
         case .stage(let stage, let message):
             if stage.rawValue == InstallStage.finished.rawValue {
+                if let previous = activeStage, previous != .finished {
+                    stageNotes[previous.rawValue] = completionText(for: previous)
+                }
+                activeStage = .finished
+                stageNotes[stage.rawValue] = message
                 stageMessage = message
             } else {
+                if let previous = activeStage, previous != stage {
+                    stageNotes[previous.rawValue] = completionText(for: previous)
+                }
                 activeStage = stage
                 stageMessage = message
                 stageNotes[stage.rawValue] = message
@@ -386,6 +394,18 @@ final class InstallViewModel: ObservableObject {
                 let failLabel = activeSource == .reauthorize ? "授权未完成" : "安装未完成"
                 appendLog("=== \(failLabel)：\(installError ?? "") ===")
             }
+        }
+    }
+
+    /// Text shown under a completed stage (never the last "正在…" message).
+    private func completionText(for stage: InstallStage) -> String {
+        switch stage {
+        case .prepare: return "设备连接完成"
+        case .authorize: return "授权同步完成"
+        case .repackage: return "IPA 已准备"
+        case .upload: return "上传完成"
+        case .install: return "安装完成"
+        case .finished: return "完成"
         }
     }
 
