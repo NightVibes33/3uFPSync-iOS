@@ -360,13 +360,13 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
 
         // Accept with a poll loop so cancel and a 4-minute ceiling both work;
         // the FFI handshake itself has no cancel token.
-        let deadline = Date().addingTimeInterval(240)
+        let deadline = ProcessInfo.processInfo.systemUptime + 240
         var connFd: Int32 = -1
         while connFd < 0 {
             if cancelFlag.get() {
                 return .failure(Failure(message: "已取消"))
             }
-            if Date() > deadline {
+            if ProcessInfo.processInfo.systemUptime > deadline {
                 return .failure(Failure(message: "等了 4 分钟设备还没连上，请确认已在设置 → 隐私与安全性 → 开发者模式里点了 \(displayName)"))
             }
             var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)

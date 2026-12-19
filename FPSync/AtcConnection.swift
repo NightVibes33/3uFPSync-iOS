@@ -223,11 +223,14 @@ enum AtcHandshake {
                     timeout: TimeInterval = 30,
                     cancelToken: CancelToken,
                     log: @escaping (String) -> Void) -> Result<Outcome, Failure> {
-        let deadline = Date().addingTimeInterval(timeout)
+        // Use the monotonic uptime clock instead of Foundation.Date:
+        // the Date >= Date overlay symbol was left unbound in the signed
+        // binary and calling it jumped to address 0.
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
         let watchFlag = WatchFlag()
         DispatchQueue.global(qos: .utility).async {
             while !watchFlag.stopped {
-                if cancelToken.isCancelled || Date() >= deadline {
+                if cancelToken.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
                     connection.forceClose()
                     break
                 }
@@ -320,10 +323,10 @@ enum AtcHandshake {
         return .failure(Failure(message: "已发送 RequestingSync，但没等到 ReadyForSync"))
     }
 
-    private static func abortFailure(cancelToken: CancelToken, deadline: Date,
+    private static func abortFailure(cancelToken: CancelToken, deadline: TimeInterval,
                                      connection: AtcConnection, timeout: TimeInterval) -> Failure? {
         if cancelToken.isCancelled { return Failure(message: "已取消") }
-        if Date() >= deadline || connection.wasForceClosed {
+        if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
             return Failure(message: "ATC 握手超时（\(Int(timeout)) 秒）")
         }
         return nil
