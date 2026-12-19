@@ -93,6 +93,7 @@ extension InstallEngine {
             }
             try checkCancelled()
             log("配对隧道与 RSD 握手已建立")
+            onEvent(.progress(0.5))
 
             // Device info via RSD lockdown.
             stageEvent(.prepare, "正在读取设备信息…")
@@ -105,6 +106,7 @@ extension InstallEngine {
             let keyTypeSupport = UInt32(info.keyTypeSupportVersion ?? 0)
             log("设备：\(info.productType ?? "?") iOS \(info.productVersion ?? "?") UDID \(udid) "
                 + "FairPlay 证书 \(fpCert.count) 字节 设备类型 \(fpDeviceType) KeyType \(keyTypeSupport)")
+            onEvent(.progress(1.0))
             try checkCancelled()
 
             // AFC connection is kept for auth files and IPA staging.
@@ -120,6 +122,7 @@ extension InstallEngine {
             let threeU = ThreeUClient()
             let step2 = try threeU.step2(udid: udid, log: log)
             log(String(format: "step2 通过：value=0x%08x Grappa %d 字节", step2.value, step2.grappa.count))
+            onEvent(.progress(0.25))
             try checkCancelled()
 
             guard let atcPort = rsdServicePort(handshake: handshake,
@@ -146,11 +149,13 @@ extension InstallEngine {
                 throw InstallFailure(message: "ReadyForSync 里没有 DeviceInfo.Grappa")
             }
             log("ReadyForSync 完成，DeviceInfo.Grappa=\(readyGrappa.count) 字节")
+            onEvent(.progress(0.5))
             try checkCancelled()
 
             let rq = try AfcIO.readFile(client: afc, path: "/AirFair/sync/afsync.rq")
             let rqSig = try AfcIO.readFile(client: afc, path: "/AirFair/sync/afsync.rq.sig")
             log("读取 afsync.rq=\(rq.count) 字节，afsync.rq.sig=\(rqSig.count) 字节")
+            onEvent(.progress(0.65))
 
             stageEvent(.authorize, "正在提交 step3 授权…")
             let step3 = try threeU.step3(deviceType: fpDeviceType, keyTypeSupport: keyTypeSupport,
@@ -159,6 +164,7 @@ extension InstallEngine {
                                          rq: rq, rqSig: rqSig, log: log)
             if !step3.crcMatches { log("警告：step3 响应 CRC 不匹配（继续）") }
             log("step3 通过：afsync.rs=\(step3.rs.count) 字节，afsync.rs.sig=\(step3.rsSig.count) 字节")
+            onEvent(.progress(0.8))
 
             try AfcIO.writeFile(client: afc, path: "/AirFair/sync/afsync.rs", data: step3.rs)
             try AfcIO.writeFile(client: afc, path: "/AirFair/sync/afsync.rs.sig", data: step3.rsSig)
@@ -172,6 +178,7 @@ extension InstallEngine {
             }
             log("授权同步完成" + (step3.numbers.isEmpty ? ""
                 : "（auth numbers: \(String(decoding: step3.numbers, as: UTF8.self))）"))
+            onEvent(.progress(1.0))
             // Close ATC before installing (upstream does the same): the device
             // commits the AirFair keybag entry when the sync session ends.
             idevice_stream_free(atcStream)
@@ -205,6 +212,7 @@ extension InstallEngine {
                 bundleID = "com.jkcoxson.LocalDevVPN"
                 let size = (try? bundled.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 log("使用内置 LocalDevVPN IPA（\(size) 字节，已针对 3u 授权重新个性化）")
+                onEvent(.progress(1.0))
             case .reauthorize:
                 throw InstallFailure(message: "重新授权流程不应进入 IPA 处理阶段")
             case .ipaFile(let url):
@@ -222,6 +230,7 @@ extension InstallEngine {
                 bundleID = result.bundleIdentifier
                 log("IPA 处理完成：SINF 修改 \(result.modifiedSINFs) 个，跳过 \(result.skippedSINFs) 个"
                     + "（共 \(result.totalSINFs) 个）")
+                onEvent(.progress(1.0))
             }
             try checkCancelled()
 
@@ -257,6 +266,7 @@ extension InstallEngine {
             AfcIO.close(handle: writeHandle)
             closed = true
             log("上传完成：\(sent) 字节 → \(remotePath)")
+            onEvent(.progress(1.0))
             try checkCancelled()
 
             // MARK: - Install

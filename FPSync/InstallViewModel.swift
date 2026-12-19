@@ -358,6 +358,7 @@ final class InstallViewModel: ObservableObject {
                 activeStage = .finished
                 stageNotes[stage.rawValue] = message
                 stageMessage = message
+                progress = 1
             } else {
                 if let previous = activeStage, previous != stage {
                     stageNotes[previous.rawValue] = completionText(for: previous)
@@ -365,9 +366,15 @@ final class InstallViewModel: ObservableObject {
                 activeStage = stage
                 stageMessage = message
                 stageNotes[stage.rawValue] = message
+                progress = max(progress, stageRange(for: stage).lowerBound)
             }
         case .progress(let value):
-            progress = min(max(value, 0), 1)
+            // Engine progress is stage-local (0...1); map it into one continuous
+            // 0...1 span from 连接设备 to 完成 and never move backwards.
+            let sub = min(max(value, 0), 1)
+            let range = stageRange(for: activeStage ?? .prepare)
+            let mapped = range.lowerBound + (range.upperBound - range.lowerBound) * sub
+            progress = max(progress, min(1, mapped))
         case .log(let line):
             appendLog(line)
         case .finished(let report):
@@ -394,6 +401,26 @@ final class InstallViewModel: ObservableObject {
                 let failLabel = activeSource == .reauthorize ? "授权未完成" : "安装未完成"
                 appendLog("=== \(failLabel)：\(installError ?? "") ===")
             }
+        }
+    }
+
+    /// Global 0...1 span owned by each stage, so the progress bar runs
+    /// continuously from 连接设备 to 完成 instead of restarting per stage.
+    private func stageRange(for stage: InstallStage) -> ClosedRange<Double> {
+        if activeSource == .reauthorize {
+            switch stage {
+            case .prepare: return 0.0...0.35
+            case .authorize: return 0.35...1.0
+            default: return 1.0...1.0
+            }
+        }
+        switch stage {
+        case .prepare: return 0.0...0.12
+        case .authorize: return 0.12...0.40
+        case .repackage: return 0.40...0.50
+        case .upload: return 0.50...0.80
+        case .install: return 0.80...1.0
+        case .finished: return 1.0...1.0
         }
     }
 
