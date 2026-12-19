@@ -1,6 +1,6 @@
 # 3uFPSync-iOS
 
-3uFPSync 的手机端安装器。Bundle ID `com.sociart.fpsync`，最低 iOS 17.0，显示名 `3uFPSync-iOS`。
+3uFPSync 的手机端安装器：在手机上完成设备配对、内置回环、3u AirFair 授权同步与 IPA 安装。当前版本 `1.0.0(3)`，Bundle ID `com.sociart.fpsync`，最低 iOS 17.0，显示名 `3uFPSync-iOS`。
 
 ## 功能
 
@@ -13,12 +13,23 @@
    - 已解密 / 无 SINF 的 IPA：原样透传并通过 InstallationProxy 安装（需有效签名）。
 6. **日志**：安装日志支持查看、复制与导出 txt，带版本/系统/配对方式/隧道/回环头信息。
 
+## 界面
+
+Apple 原生 SwiftUI：底部「安装 / 设置」两个标签页；安装页提供设备与回环状态、内置 LocalDevVPN 安装、IPA 文件选择与六阶段安装进度（连接设备 → 授权同步 → 处理 IPA → 上传安装包 → 安装应用 → 完成）；设置页集中管理配对（无线配对 PIN / 导入配对文件 / 清除）、内置回环、对端与端口、安装日志与关于信息。支持深色模式、动态字体、VoiceOver、Reduce Motion 与 iOS 26 Liquid Glass 按钮样式。
+
 ## 使用
 
 1. 打开 3uFPSync-iOS，在「设置」里完成配对（iOS 27 推荐无线配对）。
 2. 在「安装」页打开内置回环（或自行启动外部回环 App）。
 3. 点「安装 LocalDevVPN」或选择 IPA 文件后点「安装此 IPA」。
 4. 安装过程会显示「连接设备 → 授权同步 → 处理 IPA → 上传安装包 → 安装应用 → 完成」各阶段状态；可取消，日志在「设置 → 安装日志」。
+
+## 已知限制
+
+- 完整授权与安装需要**远程配对记录**（RPPairing）：iOS 27 无线自配对或导入远程配对文件；传统 lockdown 配对文件仅保留读取能力，无法完成安装流程。
+- 加密 IPA 的 SINF 必须是用 `c1f2` 凭证加密的包（3uTools 体系）；其它账号凭证加密的 IPA 会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」。已解密 / 无 SINF 的 IPA 可透传安装，但仍需有效签名。
+- 依赖 3u 服务端 `a2-s.3u.com` 的 step2 / step3 接口可用；设备授权写入后 keybag 条目与重打包 selector 匹配才能安装成功。
+- 首次打开内置回环需要在系统弹窗允许 VPN 配置；未签名 IPA 重新签名时必须带上文 entitlements。
 
 ## 签名注意
 
@@ -29,9 +40,32 @@ CI 构建的是**未签名** IPA（`CODE_SIGNING_ALLOWED=NO`），entitlements �
 
 内置回环依赖 `com.apple.developer.networking.networkextension`（packet-tunnel-provider）与 `com.apple.developer.networking.vpn.api`（allow-vpn）。
 
+## 目录
+
+- `FPSync/`：安装流程与界面（`InstallEngine+Flow.swift`、`AfcIO.swift`、`InstallViewModel.swift`、`ContentView.swift`、`SettingsView.swift`）
+- `FPSync/IPA/`：SINF 重新个性化与 ZIP 重写（`SINF.swift`、`ZipArchive.swift`、`IPAPersonalizer.swift`、`Crypto.swift`）
+- `Shared/`：协议与共享模型（`ThreeUPack.swift`、`AtcFraming.swift`、`PairingRecord.swift`、`CancelToken.swift`、`TunnelConstants.swift`）
+- `FPSyncTunnel/`：内置回环 PacketTunnelProvider 扩展
+- `FPSyncWidgets/`：无线配对 PIN 的 Live Activity 扩展
+- `Tests/ProtocolTests/`：CRC、PackType（step2/step3）、ATC 帧、配对识别测试
+- `Tests/IPATests/`：SINF 解析/重打包与 ZIP 重写测试
+- `Resources/`：内置 `LocalDevVPN_1.3.0.c1f2.ipa`
+
 ## 构建
 
 GitHub Actions 固定选择 Xcode 27，先跑协议单元测试（CRC16、PackType 编解码/step3、ATC 帧、配对文件识别），再构建未签名 IPA 并上传 artifact，不发布发行版。Xcode 工程由固定版本的 XcodeGen 2.49.1 从 `project.yml` 生成。
+
+本地运行 host 测试：
+
+```sh
+swiftc -O -o /tmp/protocol-tests \
+  Shared/ThreeUPack.swift Shared/AtcFraming.swift Shared/PairingRecord.swift \
+  Tests/ProtocolTests/main.swift && /tmp/protocol-tests
+
+swiftc -O -o /tmp/ipa-tests \
+  FPSync/IPA/Crypto.swift FPSync/IPA/SINF.swift FPSync/IPA/ZipArchive.swift \
+  FPSync/IPA/IPAPersonalizer.swift Tests/IPATests/main.swift && /tmp/ipa-tests
+```
 
 底层 lockdown/RSD/AFC/InstallationProxy 与 ATC 原始流读写使用 [jkcoxson/idevice](https://github.com/jkcoxson/idevice) 的 FFI（MIT），以 `Vendor/IDevice.xcframework` 形式随仓库提供。SINF 格式与 FairPlay 参考 [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt) 与 [fairplay-scinfo](https://github.com/vnc0/fairplay-scinfo)。
 

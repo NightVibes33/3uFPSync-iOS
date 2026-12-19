@@ -30,6 +30,13 @@ jobs:
             Shared/ThreeUPack.swift Shared/AtcFraming.swift Shared/PairingRecord.swift \
             Tests/ProtocolTests/main.swift
           /tmp/fpsync-protocol-tests
+      - name: Run IPA tests
+        run: |
+          set -e
+          swiftc -O -o /tmp/fpsync-ipa-tests \
+            FPSync/IPA/Crypto.swift FPSync/IPA/SINF.swift FPSync/IPA/ZipArchive.swift \
+            FPSync/IPA/IPAPersonalizer.swift Tests/IPATests/main.swift
+          /tmp/fpsync-ipa-tests
       - name: Install XcodeGen (pinned 2.49.1)
         run: |
           set -e
