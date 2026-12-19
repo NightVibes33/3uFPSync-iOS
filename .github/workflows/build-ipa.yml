@@ -1,4 +1,4 @@
-name: build-probe-ipa
+name: build-ipa
 on:
   workflow_dispatch:
   push:
@@ -91,6 +91,6 @@ jobs:
           echo "  FPSyncTunnel.appex: Support/FPSyncTunnel.entitlements"
       - uses: actions/upload-artifact@v4
         with:
-          name: FPSync-probe-ipa
+          name: FPSync-ipa
           path: FPSync-unsigned.ipa
           retention-days: 14
