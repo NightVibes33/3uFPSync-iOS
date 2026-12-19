@@ -29,7 +29,7 @@ enum SINFKeybagCrypto {
         #if canImport(CommonCrypto)
         var output = Data(count: data.count)
         var moved = 0
-        var status: CCCryptorStatus = kCCSuccess
+        var status: CCCryptorStatus = 0
         key.withUnsafeBytes { keyRaw in
             iv.withUnsafeBytes { ivRaw in
                 data.withUnsafeBytes { inRaw in
