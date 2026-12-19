@@ -1,8 +1,15 @@
 import SwiftUI
+import UIKit
 import UniformTypeIdentifiers
 
 @MainActor
 final class ProbeModel: ObservableObject {
+    struct RunConfig {
+        let peerIP: String
+        let lockdownPort: UInt16
+        let remotePairingPort: UInt16
+    }
+
     @Published var steps: [StepID: StepState] = [:]
     @Published var logLines: [String] = []
     @Published var isRunning = false
@@ -11,6 +18,7 @@ final class ProbeModel: ObservableObject {
     @Published var importError: String?
 
     private var pairingData: Data?
+    private var lastRunConfig: RunConfig?
     private let pairingURL = FileManager.default
         .urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("pairing.plist")
@@ -21,21 +29,20 @@ final class ProbeModel: ObservableObject {
             pairingData = data
             pairingKind = kind
             pairingName = "已保存的配对文件"
-            steps[.pairing] = .passed("\(kind.rawValue)文件，\(data.count) 字节")
         }
     }
 
     var verdict: (title: String, detail: String, symbol: String, color: Color) {
         if isRunning {
-            return ("正在检测", "经回环隧道逐项验证 ATC 是否可达", "arrow.triangle.2.circlepath", Theme.accent)
+            return ("正在检测", "隧道 → 设备信息 → 3u step2 → ATC 原始流 → AFC 只读", "arrow.triangle.2.circlepath", Theme.accent)
         }
-        if case .passed = steps[.atcConnect] {
-            return ("ATC 走回环通了", "已连上本机 ATC 端口，下一步可以做完整同步", "checkmark.seal.fill", Theme.accent)
+        if case .passed = steps[.atc] {
+            return ("ATC 原始流通了", "已读启动消息并收到 ReadyForSync，AFC 只读结果见步骤", "checkmark.seal.fill", Theme.accent)
         }
         if steps.values.contains(where: { if case .failed = $0 { return true }; return false }) {
             return ("还没通", "看下面哪一步停住，日志里有确切原因", "exclamationmark.triangle.fill", Theme.amber)
         }
-        return ("探针版", "只验 ATC 走回环隧道通不通，不做同步、不装 App", "key.fill", Theme.accent)
+        return ("探针版", "5 步只读验证 ATC / 3u step2 / AFC，不写授权、不装 App", "key.fill", Theme.accent)
     }
 
     func importPairing(from url: URL) {
@@ -52,7 +59,7 @@ final class ProbeModel: ObservableObject {
             pairingKind = kind
             pairingName = url.lastPathComponent
             importError = nil
-            steps = [.pairing: .passed("\(kind.rawValue)文件，\(data.count) 字节")]
+            steps = [:]
             appendLog("imported pairing file \(url.lastPathComponent) kind=\(kind) bytes=\(data.count)")
         } catch {
             importError = "读取失败：\(error.localizedDescription)"
@@ -77,7 +84,7 @@ final class ProbeModel: ObservableObject {
         pairingKind = kind
         pairingName = "无线配对记录"
         importError = nil
-        steps = [.pairing: .passed("\(kind.rawValue)文件，\(data.count) 字节")]
+        steps = [:]
         appendLog("wireless pairing record adopted kind=\(kind) bytes=\(data.count)")
     }
 
@@ -93,8 +100,11 @@ final class ProbeModel: ObservableObject {
     func run(peerIP: String, lockdownPort: UInt16, remotePairingPort: UInt16) {
         guard let pairingData, let pairingKind, !isRunning else { return }
         isRunning = true
-        steps = [.pairing: steps[.pairing] ?? .pending]
-        appendLog("=== probe start peer=\(peerIP):\(lockdownPort) remotePairingPort=\(remotePairingPort) ===")
+        steps = [:]
+        lastRunConfig = RunConfig(peerIP: peerIP, lockdownPort: lockdownPort,
+                                  remotePairingPort: remotePairingPort)
+        appendLog("=== probe start \(kindLabel) peer=\(peerIP):\(lockdownPort) "
+            + "remotePairingPort=\(remotePairingPort) ===")
         DispatchQueue.global(qos: .userInitiated).async {
             ProbeEngine.run(pairingData: pairingData, kind: pairingKind, peerIP: peerIP,
                             lockdownPort: lockdownPort, remotePairingPort: remotePairingPort,
@@ -117,6 +127,54 @@ final class ProbeModel: ObservableObject {
     }
 
     var logText: String { logLines.joined(separator: "\n") }
+
+    // MARK: - Log export (txt with version / system / pairing header)
+
+    private var kindLabel: String {
+        if let pairingKind { return "配对方式=\(pairingKind.rawValue)" }
+        return "配对方式=未配对"
+    }
+
+    private var appVersionText: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "?"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "?"
+        return "\(version)(\(build))"
+    }
+
+    /// Plain-text export with a header so a pasted log is self-describing.
+    func exportLogText() -> String {
+        let device = UIDevice.current
+        var header: [String] = []
+        header.append("FPSync 探针日志")
+        header.append("App 版本: \(appVersionText)")
+        header.append("系统: \(device.systemName) \(device.systemVersion) "
+            + "(\(ProcessInfo.processInfo.operatingSystemVersionString))")
+        header.append("设备: \(device.model)")
+        header.append("配对方式: \(pairingKind?.rawValue ?? "未配对")"
+            + (pairingName.map { "（\($0)）" } ?? ""))
+        if let config = lastRunConfig {
+            header.append("隧道: 对端 \(config.peerIP)，lockdown 端口 \(config.lockdownPort)，"
+                + "远程配对端口 \(config.remotePairingPort)")
+        }
+        header.append("导出时间: \(DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .medium))")
+        header.append(String(repeating: "-", count: 36))
+        return (header + [logText]).joined(separator: "\n")
+    }
+
+    func copyLog() {
+        UIPasteboard.general.string = exportLogText()
+    }
+
+    /// Write the export as a .txt file (stable path, replaced on each call).
+    func exportLogFileURL() -> URL? {
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("FPSync-log.txt")
+        do {
+            try exportLogText().write(to: url, atomically: true, encoding: .utf8)
+            return url
+        } catch {
+            return nil
+        }
+    }
 }
 
 struct ContentView: View {
@@ -127,6 +185,8 @@ struct ContentView: View {
     @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
     @State private var showImporter = false
     @State private var showLog = false
+    @State private var logFileURL: URL?
+    @State private var copiedTip = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
 
     private var versionText: String {
@@ -144,7 +204,7 @@ struct ContentView: View {
                     pairingCard
                     tunnelCard
                     logCard
-                    Text("FPSync 探针版 \(versionText) · 只验 ATC，不做同步")
+                    Text("FPSync 探针版 \(versionText) · 5 步只读验证，不写授权")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -541,11 +601,22 @@ struct ContentView: View {
     private var logSheet: some View {
         NavigationStack {
             ScrollView {
-                Text(model.logText.isEmpty ? "还没有日志" : model.logText)
-                    .font(.footnote.monospaced())
-                    .frame(maxWidth: .infinity, alignment: .leading)
-                    .textSelection(.enabled)
-                    .padding(16)
+                if model.logLines.isEmpty {
+                    Text("还没有日志")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .padding(16)
+                } else {
+                    Text(model.logText)
+                        .font(.footnote.monospaced())
+                        .frame(maxWidth: .infinity, alignment: .leading)
+                        .textSelection(.enabled)
+                        .padding(16)
+                }
+            }
+            .safeAreaInset(edge: .bottom) {
+                logActions
             }
             .navigationTitle("检测日志")
             .navigationBarTitleDisplayMode(.inline)
@@ -554,15 +625,48 @@ struct ContentView: View {
                     Button("完成") { showLog = false }
                         .buttonStyle(PressableStyle())
                 }
-                ToolbarItem(placement: .topBarTrailing) {
-                    ShareLink(item: model.logText) {
-                        Image(systemName: "square.and.arrow.up")
-                    }
-                    .buttonStyle(PressableStyle())
-                    .disabled(model.logLines.isEmpty)
-                }
             }
+            .onAppear { logFileURL = model.exportLogFileURL() }
         }
         .presentationDetents([.medium, .large])
+    }
+
+    private var logActions: some View {
+        HStack(spacing: 12) {
+            Button {
+                model.copyLog()
+                copiedTip = true
+                Task { @MainActor in
+                    try? await Task.sleep(nanoseconds: 1_500_000_000)
+                    copiedTip = false
+                }
+            } label: {
+                Label(copiedTip ? "已复制" : "复制日志", systemImage: copiedTip ? "checkmark" : "doc.on.doc")
+                    .font(.subheadline.weight(.medium))
+                    .frame(maxWidth: .infinity)
+                    .padding(.vertical, 10)
+            }
+            .buttonStyle(PressableStyle())
+            .disabled(model.logLines.isEmpty)
+            .opacity(model.logLines.isEmpty ? 0.4 : 1)
+
+            if let logFileURL {
+                ShareLink(item: logFileURL) {
+                    Label("导出 txt", systemImage: "square.and.arrow.up")
+                        .font(.subheadline.weight(.medium))
+                        .frame(maxWidth: .infinity)
+                        .padding(.vertical, 10)
+                }
+                .buttonStyle(PressableStyle())
+                .disabled(model.logLines.isEmpty)
+                .opacity(model.logLines.isEmpty ? 0.4 : 1)
+            }
+        }
+        .padding(.horizontal, 16)
+        .padding(.vertical, 10)
+        .background(.bar)
+        .onChange(of: model.logLines.count) { _, _ in
+            logFileURL = model.exportLogFileURL()
+        }
     }
 }

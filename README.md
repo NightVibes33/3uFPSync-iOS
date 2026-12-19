@@ -2,25 +2,25 @@
 
 3uFPSync 手机端移植的探针 App。当前版本 1.0.0(1)，Bundle ID `com.sociart.fpsync`，最低 iOS 17.0。
 
-## 这一版只验一件事
+## 这一版验五步（只读）
 
-ATC（`com.apple.atc`）能不能经回环隧道在本机连通。这是把电脑端 FairPlay 同步流程搬到手机上的关键前提，之前没人验证过。
-
-探针会逐项报告：
-
-1. 配对：无线配对（iOS 27，手机和自己配对，不用电脑、不用配对文件；配对码显示在 App 和灵动岛即时活动里）或导入配对文件（远程配对或传统配对都可以）。非 iOS 27 系统无线配对入口会提示改用导入。配对记录保存在 App 里，可清除、可重新配对
-2. 回环隧道（LocalDevVPN、StikDebug 等同类本地回环方案都可以；对端地址和端口可配置，默认 10.7.0.1:62078，远程配对端口默认 49152，改完自动保存。检测只认地址端口通不通，不查隧道 App 名字）
-3. 配对校验（经隧道问本机 lockdown 要系统版本）
-4. 启动 ATC 服务（向 lockdown 请求 `com.apple.atc`，报告端口和 SSL 标志）
-5. 连接 ATC 端口
-6. 读取启动消息（能读的路径会读；底层库没暴露原始流读取的路径会明说）
+1. 配对与隧道：无线配对（iOS 27，手机和自己配对，不用电脑、不用配对文件；配对码显示在 App 和灵动岛即时活动里）或导入配对文件（远程配对/传统配对都可以）。配对记录保存在 App 里，可清除、可重新配对；远程配对直接建 RSD 隧道并握手，传统配对经 TCP provider 连 lockdown 并 StartSession
+2. 设备信息：从 lockdown 读 UDID、系统版本、`FairPlayCertificate`、`FairPlayDeviceType`、`KeyTypeSupportVersion`（`com.apple.mobile.iTunes` 域）
+3. 3u step2：向 `https://a2-s.3u.com?pc_vs=9.01.010` POST 0x64d2 pack（UDID），解析 0x64cb 拿 Grappa；**只验证 step2，不写授权**
+4. ATC 原始流：直连 RSD `com.apple.atc.shim.remote`（不再先调 lockdown StartService），读启动消息（Capabilities/SyncAllowed，Ping→Pong），发 `RequestingSync`，收 `ReadyForSync` 和 `Params.DeviceInfo.Grappa`
+5. AFC 只读：列 `/AirFair/sync`，查看 `afsync.rq` / `afsync.rq.sig` 大小；不写入任何文件
 
 ## 这一版不做的事
 
-- 不发送 `RequestingSync`，不触发任何真实同步
-- 不连接 3u 服务器，不做 FairPlay 同步
+- 不调 3u step3，不写 `afsync.rs` / `3utools.acc`，不触发完整同步
+- 不发送 `FinishedSyncingMetadata`
 - 不写设备上的任何文件，不安装任何 App
 - 不打包 LocalDevVPN 或其他 App 的 IPA
+- 传统配对文件路径下若 `com.apple.atc` 要求 SSL，会明确跳过原始流（该 FFI 没暴露 TLS 流读写）；iOS 27 远程配对/无线配对走 RSD 原始流
+
+## 日志导出
+
+检测日志页支持复制全文与导出 `.txt` 文件，导出内容带 App 版本、系统版本、设备型号、配对方式、隧道地址端口和时间头信息。
 
 ## 用法
 
@@ -28,14 +28,14 @@ ATC（`com.apple.atc`）能不能经回环隧道在本机连通。这是把电�
 2. 打开 FPSync 探针，配对（二选一）：
    - 无线配对（iOS 27）：点「无线配对」，然后去系统设置 → 隐私与安全性 → 开发者模式，点列表里的「FPSync」配对；需要输配对码时，码显示在 App 里和灵动岛上。配好后记录自动保存
    - 导入配对文件：点「导入配对文件」从文件 App 选择
-3. 点「开始检测」，看六步各自的结果
-4. 需要排查时，在「检测日志」里查看和分享完整日志
+3. 点「开始检测」，看五步各自的结果
+4. 需要排查时，在「检测日志」里查看、复制或导出完整 txt 日志
 
 ## 构建
 
 GitHub Actions 工作流只构建未签名 IPA 并上传为 artifact，不发布发行版。Xcode 工程由 XcodeGen 从 `project.yml` 生成。
 
-底层 lockdown/RSD 通信使用 [jkcoxson/idevice](https://github.com/jkcoxson/idevice) 的 FFI（MIT），以 `Vendor/IDevice.xcframework` 形式随仓库提供。
+底层 lockdown/RSD 通信与 ATC 原始流读写使用 [jkcoxson/idevice](https://github.com/jkcoxson/idevice) 的 FFI（MIT），以 `Vendor/IDevice.xcframework` 形式随仓库提供。
 
 ## 致谢
 
