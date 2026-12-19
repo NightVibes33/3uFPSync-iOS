@@ -1,5 +1,6 @@
 import Combine
 import Foundation
+import SwiftUI
 import UIKit
 
 /// A user-picked IPA copied into the app container so the background install
