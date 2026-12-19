@@ -30,10 +30,20 @@ jobs:
             Shared/ThreeUPack.swift Shared/AtcFraming.swift Shared/PairingRecord.swift \
             Tests/ProtocolTests/main.swift
           /tmp/fpsync-protocol-tests
+      - name: Install XcodeGen (pinned 2.49.1)
+        run: |
+          set -e
+          curl -fsSL -o /tmp/xcodegen.zip \
+            https://github.com/yonaskolb/XcodeGen/releases/download/2.49.1/xcodegen.zip
+          rm -rf /tmp/xg /tmp/xcodegen-prefix
+          mkdir -p /tmp/xg
+          unzip -q /tmp/xcodegen.zip -d /tmp/xg
+          PREFIX=/tmp/xcodegen-prefix bash /tmp/xg/xcodegen/install.sh
+          echo "/tmp/xcodegen-prefix/bin" >> "$GITHUB_PATH"
+          /tmp/xcodegen-prefix/bin/xcodegen --version
       - name: Generate Xcode project
         run: |
           set -e
-          command -v xcodegen >/dev/null 2>&1 || { echo "xcodegen is not installed on this runner"; exit 1; }
           xcodegen --version
           xcodegen generate
           test -f FPSync.xcodeproj/project.pbxproj
