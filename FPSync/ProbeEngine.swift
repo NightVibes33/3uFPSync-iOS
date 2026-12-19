@@ -440,7 +440,7 @@ enum ProbeEngine {
 
         let connection = AtcConnection(adapterStream: stream, log: log)
         switch AtcHandshake.run(connection: connection, grappa: grappa,
-                                cancelToken: cancelToken, log: log) {
+                                cancelToken: cancelToken, rsdCheckinLabel: "FPSync", log: log) {
         case .success(let outcome):
             let g = outcome.readyGrappa.map { "\($0.count) 字节" } ?? "未返回"
             emit(ProbeEvent(step: .atc,

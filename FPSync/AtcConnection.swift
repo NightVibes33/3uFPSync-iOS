@@ -167,6 +167,64 @@ final class AtcConnection {
         }
     }
 
+    enum BigEndianReadResult {
+        case frame([String: Any])
+        case failure(String)
+    }
+
+    /// Send a plist with the RSD shim framing: 4-byte big-endian length + XML plist.
+    func sendBigEndianPlist(_ message: [String: Any]) -> String? {
+        let body: Data
+        do {
+            body = try PropertyListSerialization.data(
+                fromPropertyList: message, format: .xml, options: 0)
+        } catch {
+            return "编码 RSD plist 失败：\(error.localizedDescription)"
+        }
+        var frame = Data()
+        let count = body.count
+        frame.append(UInt8(truncatingIfNeeded: count >> 24))
+        frame.append(UInt8(truncatingIfNeeded: count >> 16))
+        frame.append(UInt8(truncatingIfNeeded: count >> 8))
+        frame.append(UInt8(truncatingIfNeeded: count))
+        frame.append(body)
+        return writeChunk(frame)
+    }
+
+    /// Read a plist with the RSD shim framing (4-byte big-endian length + plist).
+    /// Keeps any leftover bytes in `pending` for the following ATC frames.
+    func nextBigEndianFrame() -> BigEndianReadResult {
+        while true {
+            if pending.count >= 4 {
+                let base = pending.startIndex
+                let length = (UInt32(pending[base]) << 24)
+                    | (UInt32(pending[base + 1]) << 16)
+                    | (UInt32(pending[base + 2]) << 8)
+                    | UInt32(pending[base + 3])
+                if length == 0 || length > 16 * 1024 * 1024 {
+                    return .failure("RSD 帧长度异常：\(length)")
+                }
+                if pending.count >= 4 + Int(length) {
+                    let start = pending.startIndex
+                    let body = pending.subdata(in: (start + 4)..<(start + 4 + Int(length)))
+                    pending.removeFirst(4 + Int(length))
+                    do {
+                        let plist = try PropertyListSerialization.propertyList(
+                            from: body, options: [], format: nil)
+                        if let dict = plist as? [String: Any] { return .frame(dict) }
+                        return .failure("RSD 回复不是字典 plist")
+                    } catch {
+                        return .failure("RSD plist 解析失败：\(error.localizedDescription)")
+                    }
+                }
+            }
+            guard let chunk = readChunk(), !chunk.isEmpty else {
+                return .failure("读取 RSD 回复失败（连接关闭或超时）")
+            }
+            pending.append(chunk)
+        }
+    }
+
     /// Send one ATC message. Returns nil on success, an error description otherwise.
     func send(command: String, session: Int, params: [String: Any]?) -> String? {
         let frame: Data
@@ -222,6 +280,7 @@ enum AtcHandshake {
     static func run(connection: AtcConnection, grappa: Data,
                     timeout: TimeInterval = 30,
                     cancelToken: CancelToken,
+                    rsdCheckinLabel: String? = nil,
                     log: @escaping (String) -> Void) -> Result<Outcome, Failure> {
         // Use the monotonic uptime clock instead of Foundation.Date:
         // the Date >= Date overlay symbol was left unbound in the signed
@@ -238,6 +297,39 @@ enum AtcHandshake {
             }
         }
         defer { watchFlag.stop() }
+
+        // 0. RSD shim services require RSDCheckin before they speak the
+        // service protocol (4-byte big-endian length + XML plist).
+        if let label = rsdCheckinLabel {
+            log("RSDCheckin → \(label)")
+            let request: [String: Any] = [
+                "Label": label,
+                "ProtocolVersion": "2",
+                "Request": "RSDCheckin",
+            ]
+            if let error = connection.sendBigEndianPlist(request) {
+                return .failure(Failure(message: "发送 RSDCheckin 失败：\(error)"))
+            }
+            switch readCheckinReply(connection: connection, cancelToken: cancelToken,
+                                    deadline: deadline, timeout: timeout) {
+            case .failure(let failure):
+                return .failure(failure)
+            case .success(let reply):
+                if let request = reply["Request"] as? String, request != "RSDCheckin" {
+                    return .failure(Failure(message: "RSDCheckin 回复异常：Request=\(request)"))
+                }
+            }
+            switch readCheckinReply(connection: connection, cancelToken: cancelToken,
+                                    deadline: deadline, timeout: timeout) {
+            case .failure(let failure):
+                return .failure(failure)
+            case .success(let reply):
+                if let request = reply["Request"] as? String, request != "StartService" {
+                    return .failure(Failure(message: "RSD 服务启动回复异常：Request=\(request)"))
+                }
+            }
+            log("RSDCheckin 完成")
+        }
 
         // 1. Startup pump. The last message of the check-in burst is SyncAllowed.
         var sawAllowed = false
@@ -321,6 +413,28 @@ enum AtcHandshake {
             }
         }
         return .failure(Failure(message: "已发送 RequestingSync，但没等到 ReadyForSync"))
+    }
+
+    private static func readCheckinReply(connection: AtcConnection, cancelToken: CancelToken,
+                                        deadline: TimeInterval, timeout: TimeInterval)
+        -> Result<[String: Any], Failure> {
+        if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline,
+                                      connection: connection, timeout: timeout) {
+            return .failure(failure)
+        }
+        switch connection.nextBigEndianFrame() {
+        case .failure(let message):
+            if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline,
+                                          connection: connection, timeout: timeout) {
+                return .failure(failure)
+            }
+            return .failure(Failure(message: "RSDCheckin 失败：\(message)"))
+        case .frame(let reply):
+            if let error = reply["Error"] {
+                return .failure(Failure(message: "RSDCheckin 返回错误：\(error)"))
+            }
+            return .success(reply)
+        }
     }
 
     private static func abortFailure(cancelToken: CancelToken, deadline: TimeInterval,
