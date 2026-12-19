@@ -67,7 +67,7 @@ struct InstallView: View {
                 model.loopback.refresh()
             }
             .fileImporter(isPresented: $showIPAImporter,
-                          allowedContentTypes: [.archive, .data]) { result in
+                          allowedContentTypes: [.item]) { result in
                 switch result {
                 case .success(let url):
                     model.selectIPA(from: url)

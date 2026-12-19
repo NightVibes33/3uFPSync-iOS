@@ -23,7 +23,7 @@ struct SettingsView: View {
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
             .fileImporter(isPresented: $showPairingImporter,
-                          allowedContentTypes: [.propertyList, .data]) { result in
+                          allowedContentTypes: [.item]) { result in
                 switch result {
                 case .success(let url):
                     model.importPairing(from: url)
