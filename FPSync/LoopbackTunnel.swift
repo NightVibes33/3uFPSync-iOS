@@ -10,7 +10,6 @@ import NetworkExtension
 @MainActor
 final class LoopbackTunnel: ObservableObject {
     @Published private(set) var status: NEVPNStatus = .invalid
-    @Published private(set) var isPrepared = false
     @Published private(set) var lastError: String?
 
     private var manager: NETunnelProviderManager?
@@ -94,11 +93,9 @@ final class LoopbackTunnel: ObservableObject {
                 }) else {
                     manager = nil
                     status = .invalid
-                    isPrepared = false
                     return
                 }
                 manager = found
-                isPrepared = true
                 status = found.connection.status
             } catch {
                 lastError = describe(error)
@@ -157,7 +154,6 @@ final class LoopbackTunnel: ObservableObject {
         try await manager.saveToPreferences()
         try await manager.loadFromPreferences()
         self.manager = manager
-        isPrepared = true
         status = manager.connection.status
         return manager
     }

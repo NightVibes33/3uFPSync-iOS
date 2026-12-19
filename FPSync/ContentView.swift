@@ -2,6 +2,22 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
+/// Cross-thread cancellation flag shared between the UI and ProbeEngine.
+final class CancelToken {
+    private let lock = NSLock()
+    private var cancelled = false
+    func cancel() {
+        lock.lock()
+        cancelled = true
+        lock.unlock()
+    }
+    var isCancelled: Bool {
+        lock.lock()
+        defer { lock.unlock() }
+        return cancelled
+    }
+}
+
 @MainActor
 final class ProbeModel: ObservableObject {
     struct RunConfig {
@@ -19,9 +35,12 @@ final class ProbeModel: ObservableObject {
 
     private var pairingData: Data?
     private var lastRunConfig: RunConfig?
+    private var currentCancel: CancelToken?
     private let pairingURL = FileManager.default
         .urls(for: .documentDirectory, in: .userDomainMask)[0]
         .appendingPathComponent("pairing.plist")
+    /// Pairing records are tiny plists; anything larger is a mis-picked file.
+    private let maxPairingBytes = 256 * 1024
 
     init() {
         if let data = try? Data(contentsOf: pairingURL),
@@ -29,7 +48,21 @@ final class ProbeModel: ObservableObject {
             pairingData = data
             pairingKind = kind
             pairingName = "已保存的配对文件"
+            excludePairingFromBackup()
         }
+    }
+
+    /// Write the pairing record with file protection and keep it out of backups.
+    private func savePairing(_ data: Data) throws {
+        try data.write(to: pairingURL, options: [.atomic, .completeFileProtection])
+        excludePairingFromBackup()
+    }
+
+    private func excludePairingFromBackup() {
+        var url = pairingURL
+        var values = URLResourceValues()
+        values.isExcludedFromBackup = true
+        try? url.setResourceValues(values)
     }
 
     var verdict: (title: String, detail: String, symbol: String, color: Color) {
@@ -62,12 +95,21 @@ final class ProbeModel: ObservableObject {
         let scoped = url.startAccessingSecurityScopedResource()
         defer { if scoped { url.stopAccessingSecurityScopedResource() } }
         do {
+            let values = try url.resourceValues(forKeys: [.fileSizeKey])
+            if let size = values.fileSize, size > maxPairingBytes {
+                importError = "文件太大（\(size) 字节），不像配对文件"
+                return
+            }
             let data = try Data(contentsOf: url)
+            guard data.count <= maxPairingBytes else {
+                importError = "文件太大（\(data.count) 字节），不像配对文件"
+                return
+            }
             guard let kind = ProbeEngine.detectKind(data: data) else {
                 importError = "这个文件不是配对文件（远程配对和传统配对的字段都没有）"
                 return
             }
-            try data.write(to: pairingURL, options: .atomic)
+            try savePairing(data)
             pairingData = data
             pairingKind = kind
             pairingName = url.lastPathComponent
@@ -88,7 +130,7 @@ final class ProbeModel: ObservableObject {
             return
         }
         do {
-            try data.write(to: pairingURL, options: .atomic)
+            try savePairing(data)
         } catch {
             importError = "配对记录保存失败：\(error.localizedDescription)"
             return
@@ -114,6 +156,8 @@ final class ProbeModel: ObservableObject {
         guard let pairingData, let pairingKind, !isRunning else { return }
         isRunning = true
         steps = [:]
+        let token = CancelToken()
+        currentCancel = token
         lastRunConfig = RunConfig(peerIP: peerIP, lockdownPort: lockdownPort,
                                   remotePairingPort: remotePairingPort)
         appendLog("=== probe start \(kindLabel) peer=\(peerIP):\(lockdownPort) "
@@ -121,6 +165,7 @@ final class ProbeModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             ProbeEngine.run(pairingData: pairingData, kind: pairingKind, peerIP: peerIP,
                             lockdownPort: lockdownPort, remotePairingPort: remotePairingPort,
+                            shouldCancel: { token.isCancelled },
                             emit: { event in
                                 Task { @MainActor in self.steps[event.step] = event.state }
                             },
@@ -129,9 +174,16 @@ final class ProbeModel: ObservableObject {
                             })
             Task { @MainActor in
                 self.isRunning = false
+                self.currentCancel = nil
                 self.appendLog("=== probe finished ===")
             }
         }
+    }
+
+    func cancel() {
+        guard isRunning else { return }
+        currentCancel?.cancel()
+        appendLog("=== cancel requested ===")
     }
 
     func appendLog(_ line: String) {
@@ -266,7 +318,7 @@ struct ContentView: View {
                 wireless.log = { line in model.appendLog(line) }
                 loopback.refresh()
             }
-            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .item]) { result in
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.propertyList, .data]) { result in
                 if case .success(let url) = result { model.importPairing(from: url) }
             }
             .sheet(isPresented: $showLog) { logSheet }
@@ -344,27 +396,34 @@ struct ContentView: View {
 
     @ViewBuilder
     private var primaryButton: some View {
-        let label = Label(model.isRunning ? "检测中" : "开始检测",
-                          systemImage: model.isRunning ? "hourglass" : "play.fill")
+        let running = model.isRunning
+        let tint = running ? Theme.danger : Theme.accent
+        let label = Label(running ? "停止检测" : "开始检测",
+                          systemImage: running ? "stop.fill" : "play.fill")
             .font(.headline)
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
             .contentShape(Rectangle())
-        let disabled = model.pairingKind == nil || model.isRunning
+        let disabled = !running && model.pairingKind == nil
+        let dimmed = !running && model.pairingKind == nil
         if #available(iOS 26.0, *) {
-            Button { startProbe() } label: { label }
+            Button {
+                if running { model.cancel() } else { startProbe() }
+            } label: { label }
                 .buttonStyle(.glassProminent)
-                .tint(Theme.accent)
+                .tint(tint)
                 .disabled(disabled)
-                .opacity(model.pairingKind == nil ? 0.5 : 1)
+                .opacity(dimmed ? 0.5 : 1)
         } else {
-            Button { startProbe() } label: { label }
+            Button {
+                if running { model.cancel() } else { startProbe() }
+            } label: { label }
                 .buttonStyle(PressableStyle())
                 .foregroundStyle(.white)
-                .background(Theme.accent,
+                .background(tint,
                             in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
                 .disabled(disabled)
-                .opacity(model.pairingKind == nil ? 0.5 : 1)
+                .opacity(dimmed ? 0.5 : 1)
         }
     }
 

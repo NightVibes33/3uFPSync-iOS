@@ -20,11 +20,6 @@ import IDevice
 // transport allows it; SSL ATC on that path is skipped because this FFI has no
 // raw read for TLS streams.
 
-enum PairingKind: String {
-    case rppairing = "远程配对"
-    case lockdown = "传统配对"
-}
-
 enum StepID: String, CaseIterable {
     case tunnel, device, server, atc, afc
 
@@ -71,49 +66,49 @@ struct DeviceReadout {
 enum ProbeEngine {
     /// Detect pairing-file kind from plist keys; nil when unrecognized.
     static func detectKind(data: Data) -> PairingKind? {
-        guard let plist = try? PropertyListSerialization.propertyList(from: data, options: [], format: nil),
-              let dict = plist as? [String: Any] else { return nil }
-        if dict["private_key"] != nil, dict["public_key"] != nil, dict["identifier"] != nil {
-            return .rppairing
-        }
-        let lockdownKeys = ["WiFiMACAddress", "SystemBUID", "RootPrivateKey", "HostPrivateKey",
-                            "HostID", "RootCertificate", "UDID", "EscrowBag",
-                            "HostCertificate", "DeviceCertificate"]
-        if lockdownKeys.allSatisfy({ dict[$0] != nil }) { return .lockdown }
-        return nil
+        PairingRecord.detectKind(data: data)
+    }
+
+    /// True when `ip` is a dotted-quad IPv4 literal.
+    static func isValidIPv4(_ ip: String) -> Bool {
+        var addr = in_addr()
+        return inet_pton(AF_INET, ip, &addr) == 1
     }
 
     /// Runs the whole probe synchronously on the caller's (background) queue.
     /// `emit` is called for every step transition and log line.
     static func run(pairingData: Data, kind: PairingKind, peerIP: String,
                     lockdownPort: UInt16 = 62078, remotePairingPort: UInt16 = 49152,
+                    shouldCancel: @escaping () -> Bool = { false },
                     emit: @escaping (ProbeEvent) -> Void,
                     log: @escaping (String) -> Void) {
         idevice_set_global_timeout(15)
         log("pairing kind=\(kind.rawValue) bytes=\(pairingData.count) peer=\(peerIP) "
             + "lockdownPort=\(lockdownPort) remotePairingPort=\(remotePairingPort)")
-
-        // Tunnel interface presence is informational: the real proof is the
-        // lockdown/RSD conversation below.
-        let ifaceUp = interfaceAddresses().contains("10.7.1.1")
-        log("tunnel iface 10.7.1.1 present=\(ifaceUp)")
+        log("tunnel IPv4 addresses=\(interfaceAddresses().sorted())")
         emit(ProbeEvent(step: .tunnel, state: .running))
+
+        guard isValidIPv4(peerIP) else {
+            log("invalid IPv4 peer: \(peerIP)")
+            emit(ProbeEvent(step: .tunnel, state: .failed("对端地址不是 IPv4：\(peerIP)")))
+            return
+        }
 
         switch kind {
         case .rppairing:
             runRemotePairing(pairingData: pairingData, peerIP: peerIP,
-                             remotePairingPort: remotePairingPort, ifaceUp: ifaceUp,
-                             emit: emit, log: log)
+                             remotePairingPort: remotePairingPort,
+                             shouldCancel: shouldCancel, emit: emit, log: log)
         case .lockdown:
             runLockdown(pairingData: pairingData, peerIP: peerIP, lockdownPort: lockdownPort,
-                        ifaceUp: ifaceUp, emit: emit, log: log)
+                        shouldCancel: shouldCancel, emit: emit, log: log)
         }
     }
 
     // MARK: - Remote pairing (RPPairing file → RSD tunnel)
 
     private static func runRemotePairing(pairingData: Data, peerIP: String, remotePairingPort: UInt16,
-                                         ifaceUp: Bool,
+                                         shouldCancel: @escaping () -> Bool,
                                          emit: @escaping (ProbeEvent) -> Void,
                                          log: @escaping (String) -> Void) {
         var pairingFile: OpaquePointer? = nil
@@ -144,9 +139,7 @@ enum ProbeEngine {
             let detail = describe(tunnelErr)
             idevice_error_free(tunnelErr)
             log("tunnel_create_rppairing failed: \(detail)")
-            emit(ProbeEvent(step: .tunnel,
-                            state: .failed(ifaceUp ? "隧道接口在，但配对隧道没建起来（\(detail)）"
-                                            : "没检测到隧道接口 10.7.1.1，配对隧道也没建起来（\(detail)）")))
+            emit(ProbeEvent(step: .tunnel, state: .failed("配对隧道建立失败（\(detail)）")))
             return
         }
         guard let adapter, let handshake else {
@@ -161,18 +154,23 @@ enum ProbeEngine {
         log("rppairing tunnel + RSD handshake established")
         logRSDIdentity(handshake: handshake, log: log)
 
+        if cancelRemaining(from: .device, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+
         // 2. Device info through lockdown over RSD.
         emit(ProbeEvent(step: .device, state: .running))
         let readout = readDeviceInfoRSD(adapter: adapter, handshake: handshake,
                                         emit: emit, log: log)
+        if cancelRemaining(from: .server, shouldCancel: shouldCancel, emit: emit, log: log) { return }
 
         // 3. 3u step 2 (Grappa only).
         let grappa = runStep2(udid: readout.udid, emit: emit, log: log)
+        if cancelRemaining(from: .atc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
 
         // 4. ATC raw stream straight from RSD atc.shim.remote.
         let atcStream = runAtcRSD(adapter: adapter, handshake: handshake, grappa: grappa,
-                                  emit: emit, log: log)
+                                  shouldCancel: shouldCancel, emit: emit, log: log)
         defer { if let atcStream { idevice_stream_free(atcStream) } }
+        if cancelRemaining(from: .afc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
 
         // 5. AFC read-only look at /AirFair/sync while the ATC session is open.
         emit(ProbeEvent(step: .afc, state: .running))
@@ -192,7 +190,7 @@ enum ProbeEngine {
     // MARK: - Traditional lockdown pairing file (TCP provider)
 
     private static func runLockdown(pairingData: Data, peerIP: String, lockdownPort: UInt16,
-                                    ifaceUp: Bool,
+                                    shouldCancel: @escaping () -> Bool,
                                     emit: @escaping (ProbeEvent) -> Void,
                                     log: @escaping (String) -> Void) {
         var pairingFile: OpaquePointer? = nil
@@ -232,9 +230,7 @@ enum ProbeEngine {
             let detail = describe(err)
             idevice_error_free(err)
             log("lockdown connect failed: \(detail)")
-            emit(ProbeEvent(step: .tunnel,
-                            state: .failed(ifaceUp ? "隧道接口在，但 lockdown 没应答（\(detail)）"
-                                            : "没检测到隧道接口 10.7.1.1，lockdown 也没应答（\(detail)）")))
+            emit(ProbeEvent(step: .tunnel, state: .failed("lockdown 连接失败（\(detail)）")))
             return
         }
         guard let client else {
@@ -262,13 +258,17 @@ enum ProbeEngine {
                         state: .passed(version.map { "隧道对端已应答，配对校验通过（iOS \($0)）" }
                                         ?? "隧道对端已应答，配对校验通过")))
 
+        if cancelRemaining(from: .device, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+
         // 2. Device info.
         emit(ProbeEvent(step: .device, state: .running))
         let readout = readDeviceInfo(client: client, log: log, productVersion: version)
         emitDeviceStep(readout, emit: emit, log: log)
+        if cancelRemaining(from: .server, shouldCancel: shouldCancel, emit: emit, log: log) { return }
 
         // 3. 3u step 2 (Grappa only).
         let grappa = runStep2(udid: readout.udid, emit: emit, log: log)
+        if cancelRemaining(from: .atc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
 
         // 4. ATC raw stream: legacy path is only readable when the service is plain TCP.
         var atcSocket: Int32? = nil
@@ -288,7 +288,8 @@ enum ProbeEngine {
             if let fd {
                 atcSocket = fd
                 let connection = AtcConnection(socket: fd, log: log)
-                switch AtcHandshake.run(connection: connection, grappa: grappa, log: log) {
+                switch AtcHandshake.run(connection: connection, grappa: grappa,
+                                        shouldCancel: shouldCancel, log: log) {
                 case .success(let outcome):
                     atcReady = true
                     let g = outcome.readyGrappa.map { "\($0.count) 字节" } ?? "未返回"
@@ -304,6 +305,8 @@ enum ProbeEngine {
         } else {
             emit(ProbeEvent(step: .atc, state: .skipped("没有 step2 Grappa，跳过 RequestingSync")))
         }
+
+        if cancelRemaining(from: .afc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
 
         // 5. AFC read-only via the lockdown provider.
         emit(ProbeEvent(step: .afc, state: .running))
@@ -406,6 +409,7 @@ enum ProbeEngine {
     // MARK: - Step 4: ATC raw stream
 
     private static func runAtcRSD(adapter: OpaquePointer, handshake: OpaquePointer, grappa: Data?,
+                                  shouldCancel: @escaping () -> Bool,
                                   emit: @escaping (ProbeEvent) -> Void,
                                   log: @escaping (String) -> Void) -> OpaquePointer? {
         guard let grappa else {
@@ -435,7 +439,8 @@ enum ProbeEngine {
         }
 
         let connection = AtcConnection(adapterStream: stream, log: log)
-        switch AtcHandshake.run(connection: connection, grappa: grappa, log: log) {
+        switch AtcHandshake.run(connection: connection, grappa: grappa,
+                                shouldCancel: shouldCancel, log: log) {
         case .success(let outcome):
             let g = outcome.readyGrappa.map { "\($0.count) 字节" } ?? "未返回"
             emit(ProbeEvent(step: .atc,
@@ -546,6 +551,22 @@ enum ProbeEngine {
     }
 
     // MARK: - Helpers
+
+    /// When cancellation was requested between steps, mark this and every later
+    /// step skipped so the UI does not stay in a stale state.
+    private static func cancelRemaining(from step: StepID,
+                                        shouldCancel: () -> Bool,
+                                        emit: @escaping (ProbeEvent) -> Void,
+                                        log: @escaping (String) -> Void) -> Bool {
+        guard shouldCancel() else { return false }
+        log("probe cancelled before \(step.rawValue)")
+        let all = StepID.allCases
+        guard let start = all.firstIndex(of: step) else { return true }
+        for remaining in all[start...] {
+            emit(ProbeEvent(step: remaining, state: .skipped("已取消")))
+        }
+        return true
+    }
 
     private static func logRSDIdentity(handshake: OpaquePointer, log: @escaping (String) -> Void) {
         var uuidPtr: UnsafeMutablePointer<CChar>? = nil

@@ -67,6 +67,10 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
 
     private var netService: NetService?
     private var generation = 0
+    /// Set while a background host run (prepare → accept → handshake) is alive.
+    /// The FFI handshake cannot be interrupted, so a new run is refused until
+    /// the old thread finally returns.
+    private var hostBusy = false
     private var backgroundTask: UIBackgroundTaskIdentifier = .invalid
     private var activity: Activity<PairingActivityAttributes>?
     /// Set from the main actor, polled by the accept loop.
@@ -83,6 +87,11 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
 
     func start() {
         guard !isRunning else { return }
+        guard !hostBusy else {
+            phase = .failed("上一次配对还在收尾，请稍后再试")
+            log?("wireless pair refused: previous run is still finishing")
+            return
+        }
         // First gate, before anything is advertised (Drift's rule): a
         // non-iOS 27 device has no mechanism to pair with, so say so
         // instead of advertising into the void.
@@ -91,6 +100,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
             log?("wireless pair refused: \(Self.systemVersionText) is not iOS 27")
             return
         }
+        hostBusy = true
         phase = .advertising
         pin = nil
         serviceName = nil
@@ -118,11 +128,12 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
                         self.pin = pin
                         self.updateActivity(pin: pin,
                                             status: "在设置 → 隐私与安全性 → 开发者模式里确认配对")
-                        self.log?("wireless pair: PIN \(pin)")
+                        self.log?("wireless pair: PIN shown in app and Live Activity")
                     }
                 }
             )
             Task { @MainActor in
+                self.hostBusy = false
                 self.finish(result, generation: runGeneration)
             }
         }
@@ -140,8 +151,12 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         log?("wireless pair: cancelled")
     }
 
-    /// Forget a terminal state so the row is live again.
+    /// Forget a terminal state so the row is live again. Also invalidates any
+    /// still-running host task, so a later pairing completion cannot resurrect
+    /// a record the user just cleared.
     func reset() {
+        generation += 1
+        cancelFlag.set(true)
         stopAdvertising()
         endBackgroundTask()
         endActivity(status: "已结束")
@@ -212,7 +227,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         backgroundTask = UIApplication.shared.beginBackgroundTask(withName: "FPSync.WirelessPairing") { [weak self] in
             Task { @MainActor in
                 self?.log?("wireless pair: background time expired before the device connected")
-                self?.endBackgroundTask()
+                self?.cancel()
             }
         }
     }
@@ -289,11 +304,10 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         var serviceIDPtr: UnsafeMutablePointer<CChar>?
         var txtPtr: UnsafeMutablePointer<UInt8>?
         var txtLen: UInt = 0
-        var altIRK = [UInt8](repeating: 0, count: 16)
         let prepareErr = displayName.withCString { name in
             "Mac17,7".withCString { model in
                 pairable_host_prepare(name, model, false,
-                                      &handle, &serviceIDPtr, &txtPtr, &txtLen, &altIRK)
+                                      &handle, &serviceIDPtr, &txtPtr, &txtLen, nil)
             }
         }
         if let prepareErr { return .failure(ffiError(prepareErr)) }
@@ -313,10 +327,6 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
                 else if let data = value as? Data { txt[key] = String(decoding: data, as: UTF8.self) }
             }
         }
-        UserDefaults.standard.set(
-            altIRK.map { String(format: "%02x", $0) }.joined(),
-            forKey: "com.sociart.fpsync.wirelessPair.hostAltIRK")
-
         // Listener the daemon will connect to once it sees the Bonjour row.
         let listenFd = socket(AF_INET, SOCK_STREAM, 0)
         guard listenFd >= 0 else {

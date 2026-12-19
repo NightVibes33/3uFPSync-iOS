@@ -17,31 +17,70 @@ import IDevice
 /// One framed ATC connection. Reads are buffered so a chunk may hold several
 /// frames or half a frame.
 final class AtcConnection {
+    private final class CloseState {
+        private let lock = NSLock()
+        private var closed = false
+        func markClosed() -> Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            if closed { return false }
+            closed = true
+            return true
+        }
+        var isClosed: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return closed
+        }
+    }
+
     private let readChunk: () -> Data?
     private let writeChunk: (Data) -> String?
+    private let closeTransport: () -> Void
+    private let closeState: CloseState
     private let log: (String) -> Void
     private var pending = Data()
 
     /// RSD adapter stream (from `adapter_connect`).
+    ///
+    /// FFI quirk in the vendored idevice build: `adapter_connect` hands back a
+    /// `ReadWriteOpaque` (a boxed trait object holding the real `StreamHandle`),
+    /// while `adapter_recv` / `adapter_send` reinterpret their pointer argument
+    /// as `AdapterStreamHandle` (`StreamHandle` directly). Passing the outer
+    /// pointer therefore reads the trait-object header as a `StreamHandle` and
+    /// crashes (SIGBUS / poisoned Mutex). The first word of `ReadWriteOpaque` is
+    /// the inner `StreamHandle` pointer, so unwrap it once for all I/O; keep the
+    /// outer pointer for `idevice_stream_free`.
     init(adapterStream: OpaquePointer, log: @escaping (String) -> Void) {
         self.log = log
+        let state = CloseState()
+        self.closeState = state
+        let innerHandle = AtcConnection.innerStreamHandle(adapterStream)
+        if innerHandle == nil {
+            log("ATC adapter 流句柄解包失败（ReadWriteOpaque 为空）")
+        }
         self.readChunk = {
+            guard let innerHandle else { return nil }
             var buffer = [UInt8](repeating: 0, count: 4096)
             var received: UInt = 0
-            let err = adapter_recv(adapterStream, &buffer, &received, UInt(buffer.count))
+            let err = adapter_recv(innerHandle, &buffer, &received, UInt(buffer.count))
             if let err {
                 let detail = AtcConnection.describe(err)
                 idevice_error_free(err)
-                log("ATC adapter_recv 失败：\(detail)")
+                if !state.isClosed {
+                    log("ATC adapter_recv 失败：\(detail)")
+                }
                 return nil
             }
             if received == 0 { return nil }
             return Data(buffer[0..<Int(received)])
         }
         self.writeChunk = { data in
+            guard let innerHandle else { return "adapter 流句柄为空" }
+            if state.isClosed { return "连接已关闭" }
             let bytes = [UInt8](data)
             let err = bytes.withUnsafeBufferPointer { buf in
-                adapter_send(adapterStream, buf.baseAddress, UInt(buf.count))
+                adapter_send(innerHandle, buf.baseAddress, UInt(buf.count))
             }
             if let err {
                 let detail = AtcConnection.describe(err)
@@ -50,12 +89,20 @@ final class AtcConnection {
             }
             return nil
         }
+        self.closeTransport = {
+            guard let innerHandle else { return }
+            if let err = adapter_stream_close(innerHandle) {
+                idevice_error_free(err)
+            }
+        }
     }
 
     /// Plain TCP socket (legacy pairing, non-SSL ATC). The socket should
     /// already have SO_RCVTIMEO / SO_SNDTIMEO set.
     init(socket: Int32, log: @escaping (String) -> Void) {
         self.log = log
+        let state = CloseState()
+        self.closeState = state
         self.readChunk = {
             var buffer = [UInt8](repeating: 0, count: 4096)
             let n = recv(socket, &buffer, buffer.count, 0)
@@ -63,6 +110,7 @@ final class AtcConnection {
             return Data(buffer[0..<n])
         }
         self.writeChunk = { data in
+            if state.isClosed { return "连接已关闭" }
             let bytes = [UInt8](data)
             var sent = 0
             while sent < bytes.count {
@@ -74,36 +122,45 @@ final class AtcConnection {
             }
             return nil
         }
+        self.closeTransport = {
+            shutdown(socket, SHUT_RDWR)
+        }
     }
 
-    /// Next plist frame, or nil when the peer closes / the socket times out.
+    /// `ReadWriteOpaque` is `{ Option<Box<dyn ReadWrite>> }` (fat pointer); the
+    /// data pointer at offset 0 is the heap `StreamHandle` that the adapter I/O
+    /// functions expect.
+    private static func innerStreamHandle(_ opaque: OpaquePointer) -> OpaquePointer? {
+        guard let raw = UnsafeMutableRawPointer(bitPattern: UInt(bitPattern: opaque)) else {
+            return nil
+        }
+        let inner = raw.assumingMemoryBound(to: UnsafeMutableRawPointer?.self).pointee
+        guard let inner else { return nil }
+        return OpaquePointer(inner)
+    }
+
+    /// True once the watchdog forced the transport closed (timeout / cancel).
+    var wasForceClosed: Bool { closeState.isClosed }
+
+    /// Close the underlying transport from the watchdog thread so a blocking
+    /// read returns. Safe to call more than once.
+    func forceClose() {
+        guard closeState.markClosed() else { return }
+        log("ATC 强制关闭连接（超时或取消）")
+        closeTransport()
+    }
+
+    /// Next plist frame, or nil when the peer closes / the read is interrupted.
     func nextFrame() -> [String: Any]? {
         while true {
-            if pending.count >= 4 {
-                let base = pending.startIndex
-                let length = UInt32(pending[base])
-                    | (UInt32(pending[base + 1]) << 8)
-                    | (UInt32(pending[base + 2]) << 16)
-                    | (UInt32(pending[base + 3]) << 24)
-                if length == 0 || length > 16 * 1024 * 1024 {
-                    log("ATC 帧长度异常：\(length)")
-                    return nil
-                }
-                if pending.count >= 4 + Int(length) {
-                    let start = pending.startIndex
-                    let body = pending.subdata(in: (start + 4)..<(start + 4 + Int(length)))
-                    pending.removeFirst(4 + Int(length))
-                    do {
-                        let plist = try PropertyListSerialization.propertyList(
-                            from: body, options: [], format: nil)
-                        if let dict = plist as? [String: Any] { return dict }
-                        log("ATC 收到非字典 plist（\(body.count) 字节）")
-                    } catch {
-                        log("ATC plist 解析失败：\(error.localizedDescription)")
-                        return nil
-                    }
-                    continue
-                }
+            switch AtcFraming.extract(from: &pending) {
+            case .frame(let dict):
+                return dict
+            case .invalid(let reason):
+                log("ATC 帧错误：\(reason)")
+                return nil
+            case .needMore:
+                break
             }
             guard let chunk = readChunk(), !chunk.isEmpty else { return nil }
             pending.append(chunk)
@@ -112,23 +169,13 @@ final class AtcConnection {
 
     /// Send one ATC message. Returns nil on success, an error description otherwise.
     func send(command: String, session: Int, params: [String: Any]?) -> String? {
-        var message: [String: Any] = ["Command": command, "Session": session]
-        if let params { message["Params"] = params }
-        let body: Data
+        let frame: Data
         do {
-            body = try PropertyListSerialization.data(
-                fromPropertyList: message, format: .binary, options: 0)
+            frame = try AtcFraming.encode(command: command, session: session, params: params)
         } catch {
             return "编码 ATC plist 失败：\(error.localizedDescription)"
         }
-        var frame = Data()
-        let count = body.count
-        frame.append(UInt8(truncatingIfNeeded: count))
-        frame.append(UInt8(truncatingIfNeeded: count >> 8))
-        frame.append(UInt8(truncatingIfNeeded: count >> 16))
-        frame.append(UInt8(truncatingIfNeeded: count >> 24))
-        frame.append(body)
-        log("ATC → \(command) session=\(session) \(count) 字节")
+        log("ATC → \(command) session=\(session) \(frame.count - 4) 字节")
         return writeChunk(frame)
     }
 
@@ -151,14 +198,58 @@ enum AtcHandshake {
         var errorDescription: String? { message }
     }
 
+    private final class WatchFlag {
+        private let lock = NSLock()
+        private var stoppedFlag = false
+        func stop() {
+            lock.lock()
+            stoppedFlag = true
+            lock.unlock()
+        }
+        var stopped: Bool {
+            lock.lock()
+            defer { lock.unlock() }
+            return stoppedFlag
+        }
+    }
+
     /// Read startup messages, send `RequestingSync`, wait for `ReadyForSync`.
     /// Never sends `FinishedSyncingMetadata` and never writes anything.
+    ///
+    /// `adapter_recv` has no timeout of its own, so a watchdog closes the
+    /// transport when `timeout` elapses or `shouldCancel` turns true; the
+    /// blocked read then returns and this function reports the failure.
     static func run(connection: AtcConnection, grappa: Data,
+                    timeout: TimeInterval = 30,
+                    shouldCancel: @escaping () -> Bool = { false },
                     log: @escaping (String) -> Void) -> Result<Outcome, Failure> {
+        let deadline = Date().addingTimeInterval(timeout)
+        let watchFlag = WatchFlag()
+        DispatchQueue.global(qos: .utility).async {
+            while !watchFlag.stopped {
+                if shouldCancel() || Date() >= deadline {
+                    connection.forceClose()
+                    break
+                }
+                usleep(200_000)
+            }
+        }
+        defer { watchFlag.stop() }
+
+        func abortFailure() -> Failure? {
+            if shouldCancel() { return Failure(message: "已取消") }
+            if Date() >= deadline || connection.wasForceClosed {
+                return Failure(message: "ATC 握手超时（\(Int(timeout)) 秒）")
+            }
+            return nil
+        }
+
         // 1. Startup pump. The last message of the check-in burst is SyncAllowed.
         var sawAllowed = false
         for index in 0..<8 {
+            if let failure = abortFailure() { return .failure(failure) }
             guard let message = connection.nextFrame() else {
+                if let failure = abortFailure() { return .failure(failure) }
                 log("ATC 启动消息：没有更多数据（第 \(index) 条后停止）")
                 break
             }
@@ -180,6 +271,8 @@ enum AtcHandshake {
         }
         log("ATC 启动序列完成 sawSyncAllowed=\(sawAllowed)")
 
+        if let failure = abortFailure() { return .failure(failure) }
+
         // 2. RequestingSync (session 1, keybag-only, step-2 Grappa in HostInfo).
         let params: [String: Any] = [
             "HostInfo": [
@@ -198,7 +291,9 @@ enum AtcHandshake {
 
         // 3. Wait for ReadyForSync, answering keepalive pings on the way.
         for index in 0..<12 {
+            if let failure = abortFailure() { return .failure(failure) }
             guard let message = connection.nextFrame() else {
+                if let failure = abortFailure() { return .failure(failure) }
                 log("ATC：等待 ReadyForSync 时没有更多数据")
                 break
             }

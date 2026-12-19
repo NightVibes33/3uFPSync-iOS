@@ -11,16 +11,30 @@ jobs:
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v4
-      - name: Xcode version
+      - name: Select Xcode 27
         run: |
+          set -e
+          XCODE_APP=$(ls -d /Applications/Xcode_27*.app 2>/dev/null | sort -V | tail -n1 || true)
+          if [ -n "$XCODE_APP" ]; then
+            sudo xcode-select -s "$XCODE_APP/Contents/Developer"
+          fi
           xcodebuild -version
+          MAJOR=$(xcodebuild -version | awk '/Xcode/{split($2,a,"."); print a[1]}')
+          echo "Selected Xcode major: $MAJOR"
+          test "$MAJOR" = "27"
           xcrun --sdk iphoneos --show-sdk-version
+      - name: Run protocol tests
+        run: |
+          set -e
+          swiftc -O -o /tmp/fpsync-protocol-tests \
+            Shared/ThreeUPack.swift Shared/AtcFraming.swift Shared/PairingRecord.swift \
+            Tests/ProtocolTests/main.swift
+          /tmp/fpsync-protocol-tests
       - name: Generate Xcode project
         run: |
           set -e
-          if ! command -v xcodegen >/dev/null 2>&1; then
-            brew install xcodegen
-          fi
+          command -v xcodegen >/dev/null 2>&1 || { echo "xcodegen is not installed on this runner"; exit 1; }
+          xcodegen --version
           xcodegen generate
           test -f FPSync.xcodeproj/project.pbxproj
       - name: Build unsigned app
@@ -52,6 +66,12 @@ jobs:
           zip -qry "$IPA" Payload
           ls -lh "$IPA"
           shasum -a 256 "$IPA"
+      - name: Entitlement reminder
+        run: |
+          echo "NOTE: unsigned IPA carries no code signature or entitlements."
+          echo "When re-signing, inject:"
+          echo "  app              : Support/FPSync.entitlements"
+          echo "  FPSyncTunnel.appex: Support/FPSyncTunnel.entitlements"
       - uses: actions/upload-artifact@v4
         with:
           name: FPSync-probe-ipa

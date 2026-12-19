@@ -24,6 +24,15 @@ App 内置了一个回环隧道扩展（`FPSyncTunnel`）：在「回环链路�
 
 内置回环依赖 Network Extension 权限：安装包签名需要带 `com.apple.developer.networking.networkextension`（packet-tunnel-provider）和 `com.apple.developer.networking.vpn.api`（allow-vpn）。如果签名没有这些权限，关掉内置回环、改用外部回环即可。
 
+## 签名注意
+
+CI 构建的是**未签名** IPA，`CODE_SIGNING_ALLOWED=NO` 不会把 entitlements 写进二进制。自行签名 / 重签名时必须注入：
+
+- 主 App `FPSync.app`：`Support/FPSync.entitlements`
+- 回环扩展 `PlugIns/FPSyncTunnel.appex`：`Support/FPSyncTunnel.entitlements`（并与主 App 同一 Team ID / 描述文件）
+
+不带这些权限也能安装，但内置回环开关会启动失败。
+
 ## 日志导出
 
 检测日志页支持复制全文与导出 `.txt` 文件，导出内容带 App 版本、系统版本、设备型号、配对方式、隧道地址端口和时间头信息。
@@ -40,7 +49,7 @@ App 内置了一个回环隧道扩展（`FPSyncTunnel`）：在「回环链路�
 
 ## 构建
 
-GitHub Actions 工作流只构建未签名 IPA 并上传为 artifact，不发布发行版。Xcode 工程由 XcodeGen 从 `project.yml` 生成。
+GitHub Actions 工作流固定选择 Xcode 27，先跑协议单元测试（`Tests/ProtocolTests`，覆盖 CRC16、PackType 组包/解析、ATC 帧拼接、配对文件识别），再构建未签名 IPA 并上传为 artifact，不发布发行版。Xcode 工程由 XcodeGen 从 `project.yml` 生成。
 
 底层 lockdown/RSD 通信与 ATC 原始流读写使用 [jkcoxson/idevice](https://github.com/jkcoxson/idevice) 的 FFI（MIT），以 `Vendor/IDevice.xcframework` 形式随仓库提供。
 
