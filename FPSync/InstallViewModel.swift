@@ -498,12 +498,15 @@ final class InstallViewModel: ObservableObject {
         let rawIP = (defaults.string(forKey: "peerIP") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let rawLockdown = (defaults.string(forKey: "lockdownPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let rawRemote = (defaults.string(forKey: "remotePairingPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
+        let rawCredential = (defaults.string(forKey: "ipaSourceCredential") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
         return InstallEngine.Configuration(
             pairingData: data,
             pairingKind: kind,
             peerIP: rawIP.isEmpty ? "10.7.0.1" : rawIP,
             lockdownPort: UInt16(rawLockdown) ?? 62078,
-            remotePairingPort: UInt16(rawRemote) ?? 49152
+            remotePairingPort: UInt16(rawRemote) ?? 49152,
+            ipaCredentialHex: rawCredential.isEmpty ? nil : rawCredential
         )
     }
 

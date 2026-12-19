@@ -7,6 +7,7 @@ struct SettingsView: View {
     @AppStorage("peerIP") private var peerIP = "10.7.0.1"
     @AppStorage("lockdownPort") private var lockdownPort = "62078"
     @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
+    @AppStorage("ipaSourceCredential") private var ipaSourceCredential = ""
     @State private var showPairingImporter = false
     @State private var showClearConfirmation = false
 
@@ -15,6 +16,7 @@ struct SettingsView: View {
             Form {
                 pairingSection
                 authorizationSection
+                ipaCredentialSection
                 loopbackSection
                 connectionSection
                 logSection
@@ -222,6 +224,37 @@ struct SettingsView: View {
     private var pairingImportSubtitle: String {
         if model.hasPairing { return model.pairingDetail }
         return "从“文件”App 选择远程配对或传统配对文件"
+    }
+
+    // MARK: - IPA credential
+
+    private var trimmedCredential: String {
+        ipaSourceCredential.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    private var credentialIsValid: Bool {
+        let value = trimmedCredential
+        guard !value.isEmpty else { return true }
+        return value.count == 32 && value.allSatisfy { $0.isHexDigit }
+    }
+
+    private var ipaCredentialSection: some View {
+        Section {
+            TextField("原始 FairPlay credential（32 位十六进制，可选）", text: $ipaSourceCredential)
+                .font(.system(.body, design: .monospaced))
+                .autocorrectionDisabled()
+                .textInputAutocapitalization(.never)
+                .keyboardType(.asciiCapable)
+            if !credentialIsValid {
+                Text("格式应为 32 位十六进制")
+                    .font(.rowCaption)
+                    .foregroundStyle(Theme.danger)
+            }
+        } header: {
+            Text("IPA 凭证")
+        } footer: {
+            Text("留空时按 3u/c1f2 凭证处理。若要安装的 App Store 加密 IPA 的 SINF 由其它账号凭证加密，在这里填入原账号的 16 字节 FairPlay credential（32 位 hex）；App 会用它解开 SINF priv，再改写 selector 并用 c1f2 重新加密。")
+        }
     }
 
     // MARK: - Loopback

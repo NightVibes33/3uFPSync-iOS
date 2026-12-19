@@ -224,8 +224,9 @@ extension InstallEngine {
                 try FileManager.default.copyItem(at: url, to: inputCopy)
                 let output = workDir.appendingPathComponent("personalized.ipa")
                 stageEvent(.repackage, "正在检查并重新个性化 SINF…")
-                let result = try IPAPersonalizer.personalize(ipaURL: inputCopy,
-                                                             outputURL: output, log: log)
+                let result = try IPAPersonalizer.personalize(
+                    ipaURL: inputCopy, outputURL: output,
+                    sourceCredentialHex: configuration.ipaCredentialHex, log: log)
                 ipaToInstall = output
                 appName = result.displayName ?? source.displayName
                 bundleID = result.bundleIdentifier
