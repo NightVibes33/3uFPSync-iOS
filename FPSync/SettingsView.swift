@@ -217,13 +217,6 @@ struct SettingsView: View {
             .disabled(!model.loopback.isAvailable || model.loopback.isBusy)
             .accessibilityHint("开启后由 App 自带隧道把 10.7.0.1 反射到本机")
 
-            LabeledContent("说明") {
-                Text(loopbackSubtitle)
-                    .foregroundStyle(.secondary)
-                    .multilineTextAlignment(.trailing)
-                    .fixedSize(horizontal: false, vertical: true)
-            }
-
             LabeledContent("状态") {
                 HStack(spacing: 6) {
                     if model.loopback.isBusy {
@@ -249,17 +242,6 @@ struct SettingsView: View {
         } footer: {
             Text("内置回环需要安装包签名包含 Network Extension 权限（packet-tunnel-provider 与 allow-vpn）。如果当前签名没有这些权限，请关闭内置回环并改用 LocalDevVPN 等外部回环 App。")
         }
-    }
-
-    private var loopbackSubtitle: String {
-        let lb = model.loopback
-        guard lb.isAvailable else {
-            return "此构建没有内置回环扩展，请使用 LocalDevVPN 等外部回环。"
-        }
-        if let error = lb.lastError { return error }
-        if lb.isConnected { return "已接管 10.7.0.1，无需再开外部回环 App。" }
-        if lb.isBusy { return "正在建立隧道，首次使用需要在系统弹窗里允许 VPN 配置。" }
-        return "开启后由 App 自带隧道接管 10.7.0.1，无需再开外部回环 App。"
     }
 
     // MARK: - Peer and ports
