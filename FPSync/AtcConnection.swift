@@ -67,7 +67,7 @@ final class AtcConnection {
             var sent = 0
             while sent < bytes.count {
                 let n = bytes.withUnsafeBufferPointer { buf -> Int in
-                    send(socket, buf.baseAddress! + sent, bytes.count - sent, 0)
+                    Darwin.send(socket, buf.baseAddress! + sent, bytes.count - sent, 0)
                 }
                 if n <= 0 { return "socket send 失败（errno \(errno)）" }
                 sent += n
