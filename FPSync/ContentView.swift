@@ -15,7 +15,7 @@ struct ContentView: View {
             InstallView(model: model, selectedTab: $selectedTab)
                 .tabItem { Label("安装", systemImage: "arrow.down.app") }
                 .tag(AppTab.install)
-            SettingsView(model: model)
+            SettingsView(model: model, selectedTab: $selectedTab)
                 .tabItem { Label("设置", systemImage: "gearshape") }
                 .tag(AppTab.settings)
         }
@@ -434,15 +434,16 @@ struct InstallView: View {
                 Divider()
 
                 VStack(alignment: .leading, spacing: 0) {
-                    ForEach(Array(InstallStage.allCases.enumerated()), id: \.offset) { index, stage in
-                        stageRow(stage, isLast: index == InstallStage.allCases.count - 1)
+                    let stages = model.displayedStages
+                    ForEach(Array(stages.enumerated()), id: \.offset) { index, stage in
+                        stageRow(stage, isLast: index == stages.count - 1)
                     }
                 }
 
                 if installFailed {
                     if let error = model.installError {
                         NoticePanel(symbol: "exclamationmark.triangle.fill",
-                                    title: "安装未完成",
+                                    title: model.activeSource == .reauthorize ? "授权未完成" : "安装未完成",
                                     message: error,
                                     tint: Theme.danger)
                     }
@@ -469,8 +470,10 @@ struct InstallView: View {
     }
 
     private var activityTitle: String {
-        if installFailed { return "安装未完成" }
-        if model.isCancelling { return "正在取消安装" }
+        let reauthorizing = model.activeSource == .reauthorize
+        if installFailed { return reauthorizing ? "授权未完成" : "安装未完成" }
+        if model.isCancelling { return "正在取消…" }
+        if reauthorizing { return "正在重新授权" }
         return "正在安装 \(model.activeSource?.displayName ?? "应用")"
     }
 
@@ -584,7 +587,7 @@ struct InstallView: View {
                         .foregroundStyle(Theme.success)
                         .accessibilityHidden(true)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("安装完成")
+                        Text(model.activeSource == .reauthorize ? "授权完成" : "安装完成")
                             .font(.cardTitle)
                         Text(report.appName)
                             .font(.rowTitleMedium)
@@ -593,7 +596,8 @@ struct InstallView: View {
                     Spacer(minLength: 0)
                 }
                 VStack(alignment: .leading, spacing: 10) {
-                    DetailRow(label: "应用", value: report.appName)
+                    DetailRow(label: model.activeSource == .reauthorize ? "项目" : "应用",
+                              value: report.appName)
                     if let bundleID = report.bundleIdentifier, !bundleID.isEmpty {
                         DetailRow(label: "Bundle ID", value: bundleID, monospaced: true)
                     }

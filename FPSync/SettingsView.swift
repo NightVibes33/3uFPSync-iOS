@@ -3,6 +3,7 @@ import UniformTypeIdentifiers
 
 struct SettingsView: View {
     @ObservedObject var model: InstallViewModel
+    @Binding var selectedTab: AppTab
     @AppStorage("peerIP") private var peerIP = "10.7.0.1"
     @AppStorage("lockdownPort") private var lockdownPort = "62078"
     @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
@@ -13,6 +14,7 @@ struct SettingsView: View {
         NavigationStack {
             Form {
                 pairingSection
+                authorizationSection
                 loopbackSection
                 connectionSection
                 logSection
@@ -45,6 +47,31 @@ struct SettingsView: View {
             } message: {
                 Text("清除后需要重新配对才能安装应用。")
             }
+        }
+    }
+
+    // MARK: - Reauthorization
+
+    private var authorizationSection: some View {
+        Section {
+            Button {
+                selectedTab = .install
+                model.reauthorize()
+            } label: {
+                settingsRow(symbol: "checkmark.shield",
+                            tint: Theme.accent,
+                            title: "重新授权",
+                            subtitle: model.isInstalling
+                                ? "当前有任务进行中"
+                                : "重新写入 3u / FairPlay 设备授权（不安装应用）")
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isInstalling || !model.hasPairing)
+            .accessibilityHint("重新执行 step2、ATC 同步和 step3，将设备授权写入 FairPlay keybag")
+        } header: {
+            Text("设备授权")
+        } footer: {
+            Text("正常安装时会自动完成授权。普通重启、系统更新、卸载重装 App 不会清除授权；抹掉设备、恢复出厂或恢复系统备份后，需要在这里重新授权一次。")
         }
     }
 

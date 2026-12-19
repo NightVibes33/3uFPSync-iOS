@@ -4,11 +4,13 @@ import Foundation
 enum InstallSource: Equatable {
     case localDevVPN
     case ipaFile(URL)
+    case reauthorize
 
     var displayName: String {
         switch self {
         case .localDevVPN: return "LocalDevVPN"
         case .ipaFile(let url): return url.deletingPathExtension().lastPathComponent
+        case .reauthorize: return "设备授权"
         }
     }
 }

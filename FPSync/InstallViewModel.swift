@@ -308,6 +308,20 @@ final class InstallViewModel: ObservableObject {
         }
     }
 
+    /// Re-run only the AirFair authorization sync (no IPA install).
+    func reauthorize() {
+        guard !isInstalling else { return }
+        run(source: .reauthorize)
+    }
+
+    /// Stages shown in the progress view; reauthorization skips IPA stages.
+    var displayedStages: [InstallStage] {
+        if activeSource == .reauthorize {
+            return [.prepare, .authorize, .finished]
+        }
+        return InstallStage.allCases
+    }
+
     func cancelInstall() {
         guard isInstalling, !cancelRequested else { return }
         cancelRequested = true
@@ -359,7 +373,8 @@ final class InstallViewModel: ObservableObject {
                 stageMessage = report.message
                 installError = nil
                 successFeedbackCount += 1
-                appendLog("=== 安装完成：\(report.appName) ===")
+                let doneLabel = activeSource == .reauthorize ? "授权完成" : "安装完成"
+                appendLog("=== \(doneLabel)：\(report.appName) ===")
             } else {
                 let trimmed = report.message.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed == "已取消" || (cancelRequested && trimmed.isEmpty) {
@@ -368,7 +383,8 @@ final class InstallViewModel: ObservableObject {
                     installError = trimmed.isEmpty ? "安装未完成，请查看日志了解详情。" : trimmed
                 }
                 failureFeedbackCount += 1
-                appendLog("=== 安装未完成：\(installError ?? "") ===")
+                let failLabel = activeSource == .reauthorize ? "授权未完成" : "安装未完成"
+                appendLog("=== \(failLabel)：\(installError ?? "") ===")
             }
         }
     }

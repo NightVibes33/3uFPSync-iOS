@@ -172,9 +172,21 @@ extension InstallEngine {
             }
             log("授权同步完成" + (step3.numbers.isEmpty ? ""
                 : "（auth numbers: \(String(decoding: step3.numbers, as: UTF8.self))）"))
+            // Close ATC before installing (upstream does the same): the device
+            // commits the AirFair keybag entry when the sync session ends.
+            idevice_stream_free(atcStream)
+            atcStreamRaw = nil
             try checkCancelled()
 
-            // MARK: - Repackage
+            // MARK: - Reauthorize / Repackage
+            if case .reauthorize = source {
+                stageEvent(.finished, "授权已重新写入")
+                log("重新授权完成（未安装任何应用）")
+                onEvent(.finished(InstallReport(appName: "设备授权", bundleIdentifier: nil,
+                                                installed: true, message: "设备授权已重新写入")))
+                return
+            }
+
             stageEvent(.repackage, "正在准备 IPA…")
             let workDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("3uFPSync-\(UUID().uuidString)", isDirectory: true)
@@ -193,6 +205,8 @@ extension InstallEngine {
                 bundleID = "com.jkcoxson.LocalDevVPN"
                 let size = (try? bundled.resourceValues(forKeys: [.fileSizeKey]).fileSize) ?? 0
                 log("使用内置 LocalDevVPN IPA（\(size) 字节，已针对 3u 授权重新个性化）")
+            case .reauthorize:
+                throw InstallFailure(message: "重新授权流程不应进入 IPA 处理阶段")
             case .ipaFile(let url):
                 stageEvent(.repackage, "正在读取 IPA 文件…")
                 let scoped = url.startAccessingSecurityScopedResource()
