@@ -1,4 +1,4 @@
-# FPSync 探针版
+# 3uFPSync-iOS 探针版
 
 3uFPSync 手机端移植的探针 App。当前版本 1.0.0(1)，Bundle ID `com.sociart.fpsync`，最低 iOS 17.0。
 
@@ -40,7 +40,7 @@ CI 构建的是**未签名** IPA，`CODE_SIGNING_ALLOWED=NO` 不会把 entitleme
 ## 用法
 
 1. 打开回环隧道（LocalDevVPN、StikDebug 等同类都可以），确认隧道已连上；对端地址/端口与默认不同的话，在 App 里改成你的值
-2. 打开 FPSync 探针，配对（二选一）：
+2. 打开 3uFPSync-iOS，配对（二选一）：
    - 无线配对（iOS 27）：点「无线配对」，然后去系统设置 → 隐私与安全性 → 开发者模式，点列表里的「FPSync」配对；需要输配对码时，码显示在 App 里和灵动岛上。配好后记录自动保存
    - 导入配对文件：点「导入配对文件」从文件 App 选择
 3. 需要内置回环就打开「回环链路 → 内置回环」开关；也可以继续用外部回环 App

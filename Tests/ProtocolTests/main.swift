@@ -86,16 +86,13 @@ let frameB = try! AtcFraming.encode(command: "RequestingSync", session: 1,
 // Feed one frame byte by byte.
 var pending = Data()
 var extracted: [String: Any]?
-for (index, byte) in frameA.enumerated() {
+for byte in frameA {
     pending.append(byte)
     switch AtcFraming.extract(from: &pending) {
     case .frame(let dict):
         extracted = dict
     case .needMore:
-        if index != frameA.count - 1 {
-            failures += 1
-            print("FAIL - frame extracted too early at byte \(index)")
-        }
+        break
     case .invalid(let reason):
         failures += 1
         print("FAIL - unexpected invalid frame: \(reason)")

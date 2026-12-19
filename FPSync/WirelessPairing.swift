@@ -45,7 +45,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
 
     /// The name the device lists in Settings → Privacy & Security →
     /// Developer Mode, where the user taps the pairable host to pair.
-    static let displayName = "FPSync"
+    static let displayName = "3uFPSync-iOS"
 
     /// Wireless self-pairing needs the iOS 27 RemotePairing mechanism
     /// (Drift's 2026-12-01 rule: only major version 27 counts, beta

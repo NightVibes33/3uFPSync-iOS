@@ -210,7 +210,7 @@ final class ProbeModel: ObservableObject {
     func exportLogText() -> String {
         let device = UIDevice.current
         var header: [String] = []
-        header.append("FPSync 探针日志")
+        header.append("3uFPSync-iOS 探针日志")
         header.append("App 版本: \(appVersionText)")
         header.append("系统: \(device.systemName) \(device.systemVersion) "
             + "(\(ProcessInfo.processInfo.operatingSystemVersionString))")
@@ -232,7 +232,7 @@ final class ProbeModel: ObservableObject {
 
     /// Write the export as a .txt file (stable path, replaced on each call).
     func exportLogFileURL() -> URL? {
-        let url = FileManager.default.temporaryDirectory.appendingPathComponent("FPSync-log.txt")
+        let url = FileManager.default.temporaryDirectory.appendingPathComponent("3uFPSync-iOS-log.txt")
         do {
             try exportLogText().write(to: url, atomically: true, encoding: .utf8)
             return url
@@ -300,7 +300,7 @@ struct ContentView: View {
                     pairingCard
                     loopbackCard
                     logCard
-                    Text("FPSync 探针版 \(versionText) · 5 步只读验证，不写授权")
+                    Text("3uFPSync-iOS 探针版 \(versionText) · 5 步只读验证，不写授权")
                         .font(.footnote)
                         .foregroundStyle(.secondary)
                         .frame(maxWidth: .infinity, alignment: .center)
@@ -311,7 +311,7 @@ struct ContentView: View {
             }
             .scrollDismissesKeyboard(.interactively)
             .background(LabBackground())
-            .navigationTitle("FPSync 探针")
+            .navigationTitle("3uFPSync-iOS")
             .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 wireless.onPaired = { data in model.adoptWirelessPairing(data) }
