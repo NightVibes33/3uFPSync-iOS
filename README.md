@@ -1,5 +1,9 @@
 # 3uFPSync-iOS
 
+<p align="center">
+  <img src="docs/icon.png" width="160" alt="3uFPSync-iOS">
+</p>
+
 ## 这个 App 能做什么
 
 - **无线配对**：iOS 27 上可以直接在手机里和自己配对，配对码会显示在 App 和灵动岛；也可以导入电脑生成的远程配对文件。
