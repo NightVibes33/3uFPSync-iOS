@@ -13,12 +13,12 @@ struct SettingsView: View {
     var body: some View {
         NavigationStack {
             Form {
+                aboutSection
                 pairingSection
                 authorizationSection
                 loopbackSection
                 connectionSection
                 logSection
-                aboutSection
             }
             .navigationTitle("设置")
             .navigationBarTitleDisplayMode(.large)
