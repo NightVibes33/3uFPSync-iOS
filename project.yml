@@ -32,7 +32,10 @@ targets:
       - sdk: Security.framework
       - sdk: SystemConfiguration.framework
       - sdk: ActivityKit.framework
+      - sdk: NetworkExtension.framework
       - target: FPSyncWidgets
+        embed: true
+      - target: FPSyncTunnel
         embed: true
     settings:
       base:
@@ -40,6 +43,7 @@ targets:
         PRODUCT_NAME: FPSync
         INFOPLIST_FILE: Support/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Support/FPSync.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         ASSETCATALOG_COMPILER_GLOBAL_ACCENT_COLOR_NAME: AccentColor
         ENABLE_USER_SCRIPT_SANDBOXING: YES
@@ -53,6 +57,8 @@ targets:
     sources:
       - path: FPSyncWidgets
       - path: Shared
+        excludes:
+          - TunnelConstants.swift
     dependencies:
       - sdk: ActivityKit.framework
       - sdk: WidgetKit.framework
@@ -63,6 +69,30 @@ targets:
         PRODUCT_NAME: FPSyncWidgets
         INFOPLIST_FILE: FPSyncWidgets/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/Frameworks @executable_path/../../Frameworks"
+        SKIP_INSTALL: YES
+
+  # Built-in loopback: reflects 10.7.0.1 back to this device so the probe no
+  # longer needs an external LocalDevVPN-style app.
+  FPSyncTunnel:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FPSyncTunnel
+      - path: Shared
+        excludes:
+          - PairingActivityAttributes.swift
+    dependencies:
+      - sdk: NetworkExtension.framework
+      - sdk: Foundation.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sociart.fpsync.tunnel
+        PRODUCT_NAME: FPSyncTunnel
+        INFOPLIST_FILE: FPSyncTunnel/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Support/FPSyncTunnel.entitlements
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/Frameworks @executable_path/../../Frameworks"
         SKIP_INSTALL: YES

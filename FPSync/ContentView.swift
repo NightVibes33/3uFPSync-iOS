@@ -34,15 +34,28 @@ final class ProbeModel: ObservableObject {
 
     var verdict: (title: String, detail: String, symbol: String, color: Color) {
         if isRunning {
-            return ("正在检测", "隧道 → 设备信息 → 3u step2 → ATC 原始流 → AFC 只读", "arrow.triangle.2.circlepath", Theme.accent)
+            return ("正在检测", "隧道 → 设备信息 → 3u step2 → ATC 原始流 → AFC 只读",
+                    "arrow.triangle.2.circlepath", Theme.accent)
         }
         if case .passed = steps[.atc] {
-            return ("ATC 原始流通了", "已读启动消息并收到 ReadyForSync，AFC 只读结果见步骤", "checkmark.seal.fill", Theme.accent)
+            return ("ATC 原始流通了", "已读启动消息并收到 ReadyForSync，AFC 只读结果见步骤",
+                    "checkmark.seal.fill", Theme.accent)
         }
         if steps.values.contains(where: { if case .failed = $0 { return true }; return false }) {
-            return ("还没通", "看下面哪一步停住，日志里有确切原因", "exclamationmark.triangle.fill", Theme.amber)
+            return ("还没通", "看下面哪一步停住，日志里有确切原因",
+                    "exclamationmark.triangle.fill", Theme.amber)
         }
-        return ("探针版", "5 步只读验证 ATC / 3u step2 / AFC，不写授权、不装 App", "key.fill", Theme.accent)
+        return ("探针版", "5 步只读验证 ATC / 3u step2 / AFC，不写授权、不装 App",
+                "key.fill", Theme.accent)
+    }
+
+    var passedCount: Int {
+        steps.values.filter { if case .passed = $0 { return true }; return false }.count
+    }
+
+    var atcPassed: Bool {
+        if case .passed = steps[.atc] { return true }
+        return false
     }
 
     func importPairing(from url: URL) {
@@ -180,6 +193,7 @@ final class ProbeModel: ObservableObject {
 struct ContentView: View {
     @StateObject private var model = ProbeModel()
     @StateObject private var wireless = WirelessPairing()
+    @StateObject private var loopback = LoopbackTunnel()
     @AppStorage("peerIP") private var peerIP = "10.7.0.1"
     @AppStorage("lockdownPort") private var lockdownPort = "62078"
     @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
@@ -195,6 +209,36 @@ struct ContentView: View {
         return "\(version)(\(build))"
     }
 
+    private var loopbackTint: Color {
+        switch loopback.status {
+        case .connected: return Theme.accent
+        case .connecting, .reasserting: return Theme.amber
+        case .disconnecting: return Theme.amber
+        default: return loopback.lastError == nil ? Color.secondary : Theme.danger
+        }
+    }
+
+    private var loopbackSubtitle: String {
+        guard loopback.isAvailable else {
+            return "这个构建没有内置隧道扩展，请继续用 LocalDevVPN / StikDebug 等外部回环"
+        }
+        if let error = loopback.lastError { return error }
+        switch loopback.status {
+        case .connected:
+            return "10.7.0.1 已反射到本机 10.7.1.1，不用再开外部回环 App"
+        case .connecting, .reasserting:
+            return "正在建立隧道，首次使用需要在系统弹窗里允许 VPN 配置"
+        case .disconnecting:
+            return "正在关闭内置回环"
+        case .disconnected:
+            return "打开后由 App 自带隧道接管 10.7.0.1，无需外部回环 App"
+        case .invalid:
+            return "打开会创建 VPN 配置并请求允许；签名需要带 Network Extension 权限"
+        @unknown default:
+            return "状态未知"
+        }
+    }
+
     var body: some View {
         NavigationStack {
             ScrollView {
@@ -202,7 +246,7 @@ struct ContentView: View {
                     hero
                     stepsCard
                     pairingCard
-                    tunnelCard
+                    loopbackCard
                     logCard
                     Text("FPSync 探针版 \(versionText) · 5 步只读验证，不写授权")
                         .font(.footnote)
@@ -210,13 +254,17 @@ struct ContentView: View {
                         .frame(maxWidth: .infinity, alignment: .center)
                         .padding(.top, 4)
                 }
-                .padding(16)
+                .padding(.horizontal, 16)
+                .padding(.vertical, 12)
             }
-            .background(Color(.systemGroupedBackground))
+            .scrollDismissesKeyboard(.interactively)
+            .background(LabBackground())
             .navigationTitle("FPSync 探针")
+            .navigationBarTitleDisplayMode(.inline)
             .onAppear {
                 wireless.onPaired = { data in model.adoptWirelessPairing(data) }
                 wireless.log = { line in model.appendLog(line) }
+                loopback.refresh()
             }
             .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .item]) { result in
                 if case .success(let url) = result { model.importPairing(from: url) }
@@ -231,35 +279,57 @@ struct ContentView: View {
             } message: {
                 Text(model.importError ?? "")
             }
+            .sensoryFeedback(.selection, trigger: loopback.isOn)
+            .sensoryFeedback(.success, trigger: model.atcPassed)
         }
     }
 
-    // MARK: - Hero (the one rich moment: status ring + key)
+    // MARK: - Hero
 
     private var hero: some View {
         let verdict = model.verdict
         return Card {
-            VStack(spacing: 14) {
+            VStack(spacing: 16) {
+                HStack(spacing: 8) {
+                    StatusChip(text: loopback.isAvailable ? loopback.statusTitle : "无内置回环",
+                               symbol: loopback.statusSymbol,
+                               tint: loopbackTint)
+                    if let kind = model.pairingKind {
+                        StatusChip(text: kind.rawValue, symbol: "key.fill", tint: Theme.accent)
+                    }
+                    Spacer(minLength: 0)
+                }
+
                 ZStack {
                     Circle()
+                        .stroke(Color.primary.opacity(0.06), lineWidth: 1)
+                    ForEach(0..<36, id: \.self) { tick in
+                        Capsule()
+                            .fill(Color.primary.opacity(tick % 3 == 0 ? 0.18 : 0.08))
+                            .frame(width: 1.5, height: tick % 3 == 0 ? 7 : 4)
+                            .offset(y: -70)
+                            .rotationEffect(.degrees(Double(tick) * 10))
+                    }
+                    Circle()
                         .trim(from: 0.08, to: 0.62)
-                        .stroke(Theme.amber, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .stroke(Theme.amber, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Circle()
                         .trim(from: 0.58, to: 1.08)
-                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 9, lineCap: .round))
                         .rotationEffect(.degrees(-90))
                     Image(systemName: verdict.symbol)
-                        .font(.system(size: 44, weight: .semibold))
+                        .font(.system(size: 42, weight: .semibold))
                         .foregroundStyle(verdict.color)
                         .contentTransition(.symbolEffect(.replace))
                 }
-                .frame(width: 128, height: 128)
-                .padding(.top, 8)
+                .frame(width: 152, height: 152)
+                .accessibilityHidden(true)
 
                 VStack(spacing: 4) {
                     Text(verdict.title)
                         .font(.title2.weight(.semibold))
+                        .multilineTextAlignment(.center)
                     Text(verdict.detail)
                         .font(.subheadline)
                         .foregroundStyle(.secondary)
@@ -280,56 +350,64 @@ struct ContentView: View {
             .frame(maxWidth: .infinity)
             .padding(.vertical, 6)
             .contentShape(Rectangle())
-        Button {
-            model.run(peerIP: peerIP.trimmingCharacters(in: .whitespaces),
-                      lockdownPort: UInt16(lockdownPort) ?? 62078,
-                      remotePairingPort: UInt16(remotePairingPort) ?? 49152)
-        } label: { label }
-            .buttonStyle(PressableStyle())
-            .disabled(model.pairingKind == nil || model.isRunning)
-            .opacity(model.pairingKind == nil ? 0.45 : 1)
-            .background(primaryBackground)
-            .foregroundStyle(.white)
-            .clipShape(RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
-            .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0), value: model.isRunning)
-    }
-
-    @ViewBuilder
-    private var primaryBackground: some View {
+        let disabled = model.pairingKind == nil || model.isRunning
         if #available(iOS 26.0, *) {
-            Color.clear.glassEffect(.regular.tint(Theme.accent).interactive(),
-                                    in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+            Button { startProbe() } label: { label }
+                .buttonStyle(.glassProminent)
+                .tint(Theme.accent)
+                .disabled(disabled)
+                .opacity(model.pairingKind == nil ? 0.5 : 1)
         } else {
-            Theme.accent
+            Button { startProbe() } label: { label }
+                .buttonStyle(PressableStyle())
+                .foregroundStyle(.white)
+                .background(Theme.accent,
+                            in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+                .disabled(disabled)
+                .opacity(model.pairingKind == nil ? 0.5 : 1)
         }
     }
 
-    // MARK: - Steps (signature: connected dot line)
+    private func startProbe() {
+        model.run(peerIP: peerIP.trimmingCharacters(in: .whitespaces),
+                  lockdownPort: UInt16(lockdownPort) ?? 62078,
+                  remotePairingPort: UInt16(remotePairingPort) ?? 49152)
+    }
+
+    // MARK: - Signal path (5 steps)
 
     private var stepsCard: some View {
         Card {
-            VStack(alignment: .leading, spacing: 0) {
-                Text("检测步骤")
-                    .font(.headline)
-                    .padding(.bottom, 12)
-                ForEach(Array(StepID.allCases.enumerated()), id: \.element) { index, step in
-                    stepRow(step, isLast: index == StepID.allCases.count - 1)
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    SectionLabel(text: "检测路径")
+                    Spacer()
+                    Text("\(model.passedCount)/\(StepID.allCases.count)")
+                        .font(.caption.weight(.semibold).monospacedDigit())
+                        .foregroundStyle(.secondary)
+                }
+                VStack(alignment: .leading, spacing: 0) {
+                    ForEach(Array(StepID.allCases.enumerated()), id: \.element) { index, step in
+                        stepRow(step, index: index, isLast: index == StepID.allCases.count - 1)
+                    }
                 }
             }
         }
     }
 
-    private func stepRow(_ step: StepID, isLast: Bool) -> some View {
+    private func stepRow(_ step: StepID, index: Int, isLast: Bool) -> some View {
         let state = model.steps[step] ?? .pending
+        let tint = stateTint(state)
         return HStack(alignment: .top, spacing: 12) {
             VStack(spacing: 0) {
-                stepIcon(state)
+                stepNode(index: index, state: state)
                     .frame(width: 28, height: 28)
                 if !isLast {
                     Rectangle()
-                        .fill(Color.secondary.opacity(0.25))
+                        .fill(tint.opacity(state == .pending ? 0.18 : 0.45))
                         .frame(width: 2)
                         .frame(maxHeight: .infinity)
+                        .animation(reduceMotion ? nil : .easeInOut(duration: 0.3), value: state)
                 }
             }
             VStack(alignment: .leading, spacing: 2) {
@@ -340,10 +418,53 @@ struct ContentView: View {
                     .foregroundStyle(.secondary)
                     .fixedSize(horizontal: false, vertical: true)
             }
-            .padding(.bottom, isLast ? 0 : 16)
+            .padding(.bottom, isLast ? 0 : 18)
             Spacer(minLength: 0)
         }
         .wholeFrameTappable()
+        .accessibilityElement(children: .combine)
+    }
+
+    private func stateTint(_ state: StepState) -> Color {
+        switch state {
+        case .pending: return .secondary
+        case .running: return Theme.accent
+        case .passed: return Theme.accent
+        case .failed: return Theme.danger
+        case .skipped: return Theme.amber
+        }
+    }
+
+    @ViewBuilder
+    private func stepNode(index: Int, state: StepState) -> some View {
+        let tint = stateTint(state)
+        ZStack {
+            Circle()
+                .fill(tint.opacity(state == .pending ? 0.06 : 0.14))
+            Circle()
+                .strokeBorder(tint.opacity(state == .pending ? 0.25 : 0.55), lineWidth: 1)
+            switch state {
+            case .pending:
+                Text("\(index + 1)")
+                    .font(.caption.weight(.semibold).monospacedDigit())
+                    .foregroundStyle(.secondary)
+            case .running:
+                ProgressView()
+                    .controlSize(.mini)
+            case .passed:
+                Image(systemName: "checkmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(tint)
+            case .failed:
+                Image(systemName: "xmark")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(tint)
+            case .skipped:
+                Image(systemName: "minus")
+                    .font(.caption.weight(.bold))
+                    .foregroundStyle(tint)
+            }
+        }
     }
 
     private func stepDetail(_ step: StepID, _ state: StepState) -> String {
@@ -354,35 +475,21 @@ struct ContentView: View {
         }
     }
 
-    @ViewBuilder
-    private func stepIcon(_ state: StepState) -> some View {
-        switch state {
-        case .pending:
-            Image(systemName: "circle").foregroundStyle(.secondary)
-        case .running:
-            ProgressView()
-        case .passed:
-            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
-        case .failed:
-            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
-        case .skipped:
-            Image(systemName: "minus.circle.fill").foregroundStyle(Theme.amber)
-        }
-    }
-
-    // MARK: - Pairing / tunnel / log rows (whole frame tappable)
+    // MARK: - Pairing
 
     private var pairingCard: some View {
         Card {
             VStack(spacing: 0) {
+                HStack {
+                    SectionLabel(text: "配对方式")
+                    Spacer()
+                }
+                .padding(.bottom, 12)
                 wirelessRow
                 Divider().padding(.vertical, 12)
                 Button { showImporter = true } label: {
                     HStack(spacing: 12) {
-                        Image(systemName: "doc.badge.key.fill")
-                            .font(.title3)
-                            .foregroundStyle(Theme.accent)
-                            .frame(width: 32)
+                        IconTile(symbol: "doc.badge.key.fill")
                         VStack(alignment: .leading, spacing: 2) {
                             Text(model.pairingName ?? "导入配对文件")
                                 .font(.body.weight(.medium))
@@ -407,9 +514,7 @@ struct ContentView: View {
                         model.clearPairing()
                     } label: {
                         HStack(spacing: 12) {
-                            Image(systemName: "trash")
-                                .font(.title3)
-                                .frame(width: 32)
+                            IconTile(symbol: "trash", tint: Theme.danger)
                             Text("清除配对记录")
                                 .font(.body.weight(.medium))
                             Spacer()
@@ -426,10 +531,7 @@ struct ContentView: View {
     private var wirelessRow: some View {
         if !WirelessPairing.isSupported {
             HStack(spacing: 12) {
-                Image(systemName: "wifi.slash")
-                    .font(.title3)
-                    .foregroundStyle(.secondary)
-                    .frame(width: 32)
+                IconTile(symbol: "wifi.slash", tint: .secondary)
                 VStack(alignment: .leading, spacing: 2) {
                     Text("无线配对")
                         .font(.body.weight(.medium))
@@ -443,9 +545,9 @@ struct ContentView: View {
             }
             .wholeFrameTappable()
         } else if wireless.isRunning {
-            VStack(alignment: .leading, spacing: 8) {
+            VStack(alignment: .leading, spacing: 10) {
                 HStack(spacing: 12) {
-                    ProgressView().frame(width: 32)
+                    ProgressView().frame(width: 36, height: 36)
                     VStack(alignment: .leading, spacing: 2) {
                         Text("正在等待设备连接")
                             .font(.body.weight(.medium))
@@ -458,22 +560,25 @@ struct ContentView: View {
                 }
                 .wholeFrameTappable()
                 if let pin = wireless.pin {
-                    HStack(spacing: 12) {
+                    HStack(spacing: 10) {
                         Image(systemName: "number")
-                            .font(.title3)
+                            .font(.body.weight(.semibold))
                             .foregroundStyle(Theme.accent)
-                            .frame(width: 32)
                         Text("配对码")
-                            .font(.body.weight(.medium))
+                            .font(.subheadline.weight(.medium))
                         Spacer()
                         Text(pin)
                             .font(.title2.weight(.bold).monospacedDigit())
+                            .contentTransition(.numericText())
                     }
-                    .wholeFrameTappable()
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .background(Theme.field,
+                                in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
                 }
                 Button(role: .destructive) { wireless.cancel() } label: {
                     Text("取消配对")
-                        .font(.body.weight(.medium))
+                        .font(.subheadline.weight(.medium))
                         .wholeFrameTappable()
                 }
                 .buttonStyle(PressableStyle())
@@ -481,10 +586,7 @@ struct ContentView: View {
         } else {
             Button { wireless.start() } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "wifi")
-                        .font(.title3)
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 32)
+                    IconTile(symbol: "wifi")
                     VStack(alignment: .leading, spacing: 2) {
                         Text(model.pairingKind == nil ? "无线配对" : "重新无线配对")
                             .font(.body.weight(.medium))
@@ -516,78 +618,112 @@ struct ContentView: View {
         }
     }
 
-    private var tunnelCard: some View {
+    // MARK: - Loopback + peer config
+
+    private var loopbackCard: some View {
         Card {
-            VStack(alignment: .leading, spacing: 10) {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack {
+                    SectionLabel(text: "回环链路")
+                    Spacer()
+                    StatusChip(text: loopback.isAvailable ? loopback.statusTitle : "扩展缺失",
+                               symbol: loopback.statusSymbol,
+                               tint: loopbackTint)
+                }
+
                 HStack(spacing: 12) {
-                    Image(systemName: "network")
-                        .font(.title3)
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 32)
+                    IconTile(symbol: "dot.radiowaves.left.and.right",
+                             tint: loopback.isOn ? Theme.accent : Color.secondary)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("回环隧道对端")
+                        Text("内置回环")
                             .font(.body.weight(.medium))
-                        Text("LocalDevVPN、StikDebug 等同类回环方案都可以，只认地址端口通不通")
+                        Text(loopbackSubtitle)
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
                     }
-                    Spacer()
+                    Spacer(minLength: 8)
+                    if loopback.isBusy {
+                        ProgressView()
+                            .controlSize(.small)
+                    }
+                    Toggle("内置回环", isOn: Binding(
+                        get: { loopback.isOn },
+                        set: { loopback.setEnabled($0) }
+                    ))
+                    .labelsHidden()
+                    .tint(Theme.accent)
+                    .disabled(!loopback.isAvailable || loopback.isBusy)
+                    .accessibilityHint("开启后由 App 自带隧道把 10.7.0.1 反射到本机")
                 }
-                .wholeFrameTappable()
-                TextField("10.7.0.1", text: $peerIP)
-                    .keyboardType(.numbersAndPunctuation)
-                    .autocorrectionDisabled()
-                    .textInputAutocapitalization(.never)
-                    .font(.body.monospaced())
-                    .padding(12)
-                    .background(Color(.tertiarySystemGroupedBackground),
-                                in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
-                    .wholeFrameTappable()
-                HStack(spacing: 12) {
-                    portField(title: "lockdown 端口", text: $lockdownPort)
-                    portField(title: "远程配对端口", text: $remotePairingPort)
+
+                Divider()
+
+                VStack(alignment: .leading, spacing: 10) {
+                    SectionLabel(text: "对端与端口")
+                    TextField("10.7.0.1", text: $peerIP)
+                        .keyboardType(.numbersAndPunctuation)
+                        .autocorrectionDisabled()
+                        .textInputAutocapitalization(.never)
+                        .font(.body.monospaced())
+                        .padding(12)
+                        .background(Theme.field,
+                                    in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+                        .wholeFrameTappable()
+                    HStack(spacing: 12) {
+                        portField(title: "lockdown 端口", text: $lockdownPort, placeholder: "62078")
+                        portField(title: "远程配对端口", text: $remotePairingPort, placeholder: "49152")
+                    }
+                    Text("内置回环使用默认对端 10.7.0.1；外部回环 App（LocalDevVPN、StikDebug 等）也可以继续用。改完自动保存")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
                 }
-                Text("默认对端 10.7.0.1、lockdown 端口 62078、远程配对端口 49152，改完会自动保存")
-                    .font(.footnote)
-                    .foregroundStyle(.secondary)
             }
         }
     }
 
-    private func portField(title: String, text: Binding<String>) -> some View {
+    private func portField(title: String, text: Binding<String>, placeholder: String) -> some View {
         VStack(alignment: .leading, spacing: 6) {
             Text(title)
-                .font(.subheadline)
+                .font(.caption)
                 .foregroundStyle(.secondary)
-            TextField("62078", text: text)
+            TextField(placeholder, text: text)
                 .keyboardType(.numberPad)
                 .autocorrectionDisabled()
-                .font(.body.monospaced())
+                .font(.body.monospaced().monospacedDigit())
                 .padding(12)
-                .background(Color(.tertiarySystemGroupedBackground),
+                .background(Theme.field,
                             in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
                 .wholeFrameTappable()
         }
         .frame(maxWidth: .infinity, alignment: .leading)
     }
 
+    // MARK: - Log
+
     private var logCard: some View {
         Card {
             Button { showLog = true } label: {
                 HStack(spacing: 12) {
-                    Image(systemName: "text.page.fill")
-                        .font(.title3)
-                        .foregroundStyle(Theme.accent)
-                        .frame(width: 32)
+                    IconTile(symbol: "text.page.fill")
                     VStack(alignment: .leading, spacing: 2) {
                         Text("检测日志")
                             .font(.body.weight(.medium))
                             .foregroundStyle(.primary)
-                        Text(model.logLines.isEmpty ? "还没有日志" : "\(model.logLines.count) 行，点按查看和分享")
+                        Text(model.logLines.isEmpty ? "还没有日志" : "点按查看、复制或导出 txt")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
                     Spacer()
+                    if !model.logLines.isEmpty {
+                        Text("\(model.logLines.count)")
+                            .font(.caption.weight(.semibold).monospacedDigit())
+                            .foregroundStyle(.secondary)
+                            .padding(.horizontal, 8)
+                            .padding(.vertical, 3)
+                            .background(Color.primary.opacity(0.06), in: Capsule())
+                    }
                     Image(systemName: "chevron.right")
                         .font(.footnote.weight(.semibold))
                         .foregroundStyle(.tertiary)
@@ -602,11 +738,10 @@ struct ContentView: View {
         NavigationStack {
             ScrollView {
                 if model.logLines.isEmpty {
-                    Text("还没有日志")
-                        .font(.footnote)
-                        .foregroundStyle(.secondary)
-                        .frame(maxWidth: .infinity, alignment: .leading)
-                        .padding(16)
+                    ContentUnavailableView("还没有日志",
+                                           systemImage: "text.page",
+                                           description: Text("完成一次检测后，这里会出现完整过程"))
+                        .padding(.top, 24)
                 } else {
                     Text(model.logText)
                         .font(.footnote.monospaced())
@@ -615,58 +750,43 @@ struct ContentView: View {
                         .padding(16)
                 }
             }
-            .safeAreaInset(edge: .bottom) {
-                logActions
+            .background(LabBackground())
+            .onAppear { logFileURL = model.exportLogFileURL() }
+            .onChange(of: model.logLines.count) { _, _ in
+                logFileURL = model.exportLogFileURL()
             }
             .navigationTitle("检测日志")
             .navigationBarTitleDisplayMode(.inline)
             .toolbar {
                 ToolbarItem(placement: .topBarLeading) {
                     Button("完成") { showLog = false }
-                        .buttonStyle(PressableStyle())
+                }
+                ToolbarItemGroup(placement: .bottomBar) {
+                    Button {
+                        model.copyLog()
+                        copiedTip = true
+                        Task { @MainActor in
+                            try? await Task.sleep(nanoseconds: 1_500_000_000)
+                            copiedTip = false
+                        }
+                    } label: {
+                        Label(copiedTip ? "已复制" : "复制日志",
+                              systemImage: copiedTip ? "checkmark" : "doc.on.doc")
+                    }
+                    .disabled(model.logLines.isEmpty)
+
+                    Spacer()
+
+                    if let logFileURL {
+                        ShareLink(item: logFileURL) {
+                            Label("导出 txt", systemImage: "square.and.arrow.up")
+                        }
+                        .disabled(model.logLines.isEmpty)
+                    }
                 }
             }
-            .onAppear { logFileURL = model.exportLogFileURL() }
+            .sensoryFeedback(.selection, trigger: copiedTip)
         }
         .presentationDetents([.medium, .large])
-    }
-
-    private var logActions: some View {
-        HStack(spacing: 12) {
-            Button {
-                model.copyLog()
-                copiedTip = true
-                Task { @MainActor in
-                    try? await Task.sleep(nanoseconds: 1_500_000_000)
-                    copiedTip = false
-                }
-            } label: {
-                Label(copiedTip ? "已复制" : "复制日志", systemImage: copiedTip ? "checkmark" : "doc.on.doc")
-                    .font(.subheadline.weight(.medium))
-                    .frame(maxWidth: .infinity)
-                    .padding(.vertical, 10)
-            }
-            .buttonStyle(PressableStyle())
-            .disabled(model.logLines.isEmpty)
-            .opacity(model.logLines.isEmpty ? 0.4 : 1)
-
-            if let logFileURL {
-                ShareLink(item: logFileURL) {
-                    Label("导出 txt", systemImage: "square.and.arrow.up")
-                        .font(.subheadline.weight(.medium))
-                        .frame(maxWidth: .infinity)
-                        .padding(.vertical, 10)
-                }
-                .buttonStyle(PressableStyle())
-                .disabled(model.logLines.isEmpty)
-                .opacity(model.logLines.isEmpty ? 0.4 : 1)
-            }
-        }
-        .padding(.horizontal, 16)
-        .padding(.vertical, 10)
-        .background(.bar)
-        .onChange(of: model.logLines.count) { _, _ in
-            logFileURL = model.exportLogFileURL()
-        }
     }
 }
