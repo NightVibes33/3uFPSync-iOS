@@ -79,7 +79,7 @@ enum ProbeEngine {
     /// `emit` is called for every step transition and log line.
     static func run(pairingData: Data, kind: PairingKind, peerIP: String,
                     lockdownPort: UInt16 = 62078, remotePairingPort: UInt16 = 49152,
-                    shouldCancel: @escaping () -> Bool = { false },
+                    cancelToken: CancelToken,
                     emit: @escaping (ProbeEvent) -> Void,
                     log: @escaping (String) -> Void) {
         idevice_set_global_timeout(15)
@@ -98,17 +98,17 @@ enum ProbeEngine {
         case .rppairing:
             runRemotePairing(pairingData: pairingData, peerIP: peerIP,
                              remotePairingPort: remotePairingPort,
-                             shouldCancel: shouldCancel, emit: emit, log: log)
+                             cancelToken: cancelToken, emit: emit, log: log)
         case .lockdown:
             runLockdown(pairingData: pairingData, peerIP: peerIP, lockdownPort: lockdownPort,
-                        shouldCancel: shouldCancel, emit: emit, log: log)
+                        cancelToken: cancelToken, emit: emit, log: log)
         }
     }
 
     // MARK: - Remote pairing (RPPairing file → RSD tunnel)
 
     private static func runRemotePairing(pairingData: Data, peerIP: String, remotePairingPort: UInt16,
-                                         shouldCancel: @escaping () -> Bool,
+                                         cancelToken: CancelToken,
                                          emit: @escaping (ProbeEvent) -> Void,
                                          log: @escaping (String) -> Void) {
         var pairingFile: OpaquePointer? = nil
@@ -154,23 +154,23 @@ enum ProbeEngine {
         log("rppairing tunnel + RSD handshake established")
         logRSDIdentity(handshake: handshake, log: log)
 
-        if cancelRemaining(from: .device, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .device, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 2. Device info through lockdown over RSD.
         emit(ProbeEvent(step: .device, state: .running))
         let readout = readDeviceInfoRSD(adapter: adapter, handshake: handshake,
                                         emit: emit, log: log)
-        if cancelRemaining(from: .server, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .server, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 3. 3u step 2 (Grappa only).
         let grappa = runStep2(udid: readout.udid, emit: emit, log: log)
-        if cancelRemaining(from: .atc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .atc, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 4. ATC raw stream straight from RSD atc.shim.remote.
         let atcStream = runAtcRSD(adapter: adapter, handshake: handshake, grappa: grappa,
-                                  shouldCancel: shouldCancel, emit: emit, log: log)
+                                  cancelToken: cancelToken, emit: emit, log: log)
         defer { if let atcStream { idevice_stream_free(atcStream) } }
-        if cancelRemaining(from: .afc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .afc, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 5. AFC read-only look at /AirFair/sync while the ATC session is open.
         emit(ProbeEvent(step: .afc, state: .running))
@@ -190,7 +190,7 @@ enum ProbeEngine {
     // MARK: - Traditional lockdown pairing file (TCP provider)
 
     private static func runLockdown(pairingData: Data, peerIP: String, lockdownPort: UInt16,
-                                    shouldCancel: @escaping () -> Bool,
+                                    cancelToken: CancelToken,
                                     emit: @escaping (ProbeEvent) -> Void,
                                     log: @escaping (String) -> Void) {
         var pairingFile: OpaquePointer? = nil
@@ -258,17 +258,17 @@ enum ProbeEngine {
                         state: .passed(version.map { "隧道对端已应答，配对校验通过（iOS \($0)）" }
                                         ?? "隧道对端已应答，配对校验通过")))
 
-        if cancelRemaining(from: .device, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .device, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 2. Device info.
         emit(ProbeEvent(step: .device, state: .running))
         let readout = readDeviceInfo(client: client, log: log, productVersion: version)
         emitDeviceStep(readout, emit: emit, log: log)
-        if cancelRemaining(from: .server, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .server, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 3. 3u step 2 (Grappa only).
         let grappa = runStep2(udid: readout.udid, emit: emit, log: log)
-        if cancelRemaining(from: .atc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .atc, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 4. ATC raw stream: legacy path is only readable when the service is plain TCP.
         var atcSocket: Int32? = nil
@@ -289,7 +289,7 @@ enum ProbeEngine {
                 atcSocket = fd
                 let connection = AtcConnection(socket: fd, log: log)
                 switch AtcHandshake.run(connection: connection, grappa: grappa,
-                                        shouldCancel: shouldCancel, log: log) {
+                                        cancelToken: cancelToken, log: log) {
                 case .success(let outcome):
                     atcReady = true
                     let g = outcome.readyGrappa.map { "\($0.count) 字节" } ?? "未返回"
@@ -306,7 +306,7 @@ enum ProbeEngine {
             emit(ProbeEvent(step: .atc, state: .skipped("没有 step2 Grappa，跳过 RequestingSync")))
         }
 
-        if cancelRemaining(from: .afc, shouldCancel: shouldCancel, emit: emit, log: log) { return }
+        if cancelRemaining(from: .afc, cancelToken: cancelToken, emit: emit, log: log) { return }
 
         // 5. AFC read-only via the lockdown provider.
         emit(ProbeEvent(step: .afc, state: .running))
@@ -409,7 +409,7 @@ enum ProbeEngine {
     // MARK: - Step 4: ATC raw stream
 
     private static func runAtcRSD(adapter: OpaquePointer, handshake: OpaquePointer, grappa: Data?,
-                                  shouldCancel: @escaping () -> Bool,
+                                  cancelToken: CancelToken,
                                   emit: @escaping (ProbeEvent) -> Void,
                                   log: @escaping (String) -> Void) -> OpaquePointer? {
         guard let grappa else {
@@ -440,7 +440,7 @@ enum ProbeEngine {
 
         let connection = AtcConnection(adapterStream: stream, log: log)
         switch AtcHandshake.run(connection: connection, grappa: grappa,
-                                shouldCancel: shouldCancel, log: log) {
+                                cancelToken: cancelToken, log: log) {
         case .success(let outcome):
             let g = outcome.readyGrappa.map { "\($0.count) 字节" } ?? "未返回"
             emit(ProbeEvent(step: .atc,
@@ -555,10 +555,10 @@ enum ProbeEngine {
     /// When cancellation was requested between steps, mark this and every later
     /// step skipped so the UI does not stay in a stale state.
     private static func cancelRemaining(from step: StepID,
-                                        shouldCancel: () -> Bool,
+                                        cancelToken: CancelToken,
                                         emit: @escaping (ProbeEvent) -> Void,
                                         log: @escaping (String) -> Void) -> Bool {
-        guard shouldCancel() else { return false }
+        guard cancelToken.isCancelled else { return false }
         log("probe cancelled before \(step.rawValue)")
         let all = StepID.allCases
         guard let start = all.firstIndex(of: step) else { return true }

@@ -221,13 +221,13 @@ enum AtcHandshake {
     /// blocked read then returns and this function reports the failure.
     static func run(connection: AtcConnection, grappa: Data,
                     timeout: TimeInterval = 30,
-                    shouldCancel: @escaping () -> Bool = { false },
+                    cancelToken: CancelToken,
                     log: @escaping (String) -> Void) -> Result<Outcome, Failure> {
         let deadline = Date().addingTimeInterval(timeout)
         let watchFlag = WatchFlag()
         DispatchQueue.global(qos: .utility).async {
             while !watchFlag.stopped {
-                if shouldCancel() || Date() >= deadline {
+                if cancelToken.isCancelled || Date() >= deadline {
                     connection.forceClose()
                     break
                 }
@@ -236,20 +236,12 @@ enum AtcHandshake {
         }
         defer { watchFlag.stop() }
 
-        func abortFailure() -> Failure? {
-            if shouldCancel() { return Failure(message: "已取消") }
-            if Date() >= deadline || connection.wasForceClosed {
-                return Failure(message: "ATC 握手超时（\(Int(timeout)) 秒）")
-            }
-            return nil
-        }
-
         // 1. Startup pump. The last message of the check-in burst is SyncAllowed.
         var sawAllowed = false
         for index in 0..<8 {
-            if let failure = abortFailure() { return .failure(failure) }
+            if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
             guard let message = connection.nextFrame() else {
-                if let failure = abortFailure() { return .failure(failure) }
+                if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
                 log("ATC 启动消息：没有更多数据（第 \(index) 条后停止）")
                 break
             }
@@ -271,7 +263,7 @@ enum AtcHandshake {
         }
         log("ATC 启动序列完成 sawSyncAllowed=\(sawAllowed)")
 
-        if let failure = abortFailure() { return .failure(failure) }
+        if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
 
         // 2. RequestingSync (session 1, keybag-only, step-2 Grappa in HostInfo).
         let params: [String: Any] = [
@@ -291,9 +283,9 @@ enum AtcHandshake {
 
         // 3. Wait for ReadyForSync, answering keepalive pings on the way.
         for index in 0..<12 {
-            if let failure = abortFailure() { return .failure(failure) }
+            if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
             guard let message = connection.nextFrame() else {
-                if let failure = abortFailure() { return .failure(failure) }
+                if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
                 log("ATC：等待 ReadyForSync 时没有更多数据")
                 break
             }
@@ -326,6 +318,15 @@ enum AtcHandshake {
             }
         }
         return .failure(Failure(message: "已发送 RequestingSync，但没等到 ReadyForSync"))
+    }
+
+    private static func abortFailure(cancelToken: CancelToken, deadline: Date,
+                                     connection: AtcConnection, timeout: TimeInterval) -> Failure? {
+        if cancelToken.isCancelled { return Failure(message: "已取消") }
+        if Date() >= deadline || connection.wasForceClosed {
+            return Failure(message: "ATC 握手超时（\(Int(timeout)) 秒）")
+        }
+        return nil
     }
 
     private static func replyPong(_ connection: AtcConnection, to message: [String: Any],

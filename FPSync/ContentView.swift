@@ -2,22 +2,6 @@ import SwiftUI
 import UIKit
 import UniformTypeIdentifiers
 
-/// Cross-thread cancellation flag shared between the UI and ProbeEngine.
-final class CancelToken {
-    private let lock = NSLock()
-    private var cancelled = false
-    func cancel() {
-        lock.lock()
-        cancelled = true
-        lock.unlock()
-    }
-    var isCancelled: Bool {
-        lock.lock()
-        defer { lock.unlock() }
-        return cancelled
-    }
-}
-
 @MainActor
 final class ProbeModel: ObservableObject {
     struct RunConfig {
@@ -165,7 +149,7 @@ final class ProbeModel: ObservableObject {
         DispatchQueue.global(qos: .userInitiated).async {
             ProbeEngine.run(pairingData: pairingData, kind: pairingKind, peerIP: peerIP,
                             lockdownPort: lockdownPort, remotePairingPort: remotePairingPort,
-                            shouldCancel: { token.isCancelled },
+                            cancelToken: token,
                             emit: { event in
                                 Task { @MainActor in self.steps[event.step] = event.state }
                             },
