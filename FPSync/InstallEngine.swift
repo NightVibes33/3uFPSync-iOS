@@ -60,6 +60,7 @@ enum InstallEvent {
     case stage(InstallStage, String)
     case progress(Double)
     case log(String)
+    case authorized(udid: String)
     case finished(InstallReport)
 }
 

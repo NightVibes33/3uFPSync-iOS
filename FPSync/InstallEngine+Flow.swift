@@ -179,6 +179,7 @@ extension InstallEngine {
             log("授权同步完成" + (step3.numbers.isEmpty ? ""
                 : "（auth numbers: \(String(decoding: step3.numbers, as: UTF8.self))）"))
             onEvent(.progress(1.0))
+            onEvent(.authorized(udid: udid))
             // Close ATC before installing (upstream does the same): the device
             // commits the AirFair keybag entry when the sync session ends.
             idevice_stream_free(atcStream)

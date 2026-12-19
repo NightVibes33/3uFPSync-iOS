@@ -54,6 +54,24 @@ struct SettingsView: View {
 
     private var authorizationSection: some View {
         Section {
+            LabeledContent("授权状态") {
+                HStack(spacing: 6) {
+                    if model.isReauthorizing {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .accessibilityHidden(true)
+                    }
+                    Label(model.authorizationStatusTitle,
+                          systemImage: model.authorizationStatusSymbol)
+                        .font(.rowDetail)
+                        .foregroundStyle(model.authorizationStatusTint)
+                }
+            }
+            if let detail = model.authorizationDetail {
+                Text(detail)
+                    .font(.rowCaption)
+                    .foregroundStyle(.secondary)
+            }
             Button {
                 selectedTab = .install
                 model.reauthorize()

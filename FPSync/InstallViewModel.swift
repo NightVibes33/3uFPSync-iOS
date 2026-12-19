@@ -40,6 +40,8 @@ final class InstallViewModel: ObservableObject {
     @Published private(set) var cancelRequested = false
     @Published private(set) var successFeedbackCount = 0
     @Published private(set) var failureFeedbackCount = 0
+    @Published private(set) var authorizationDate: Date?
+    @Published private(set) var authorizedUDID: String?
 
     // MARK: - Log
 
@@ -76,6 +78,10 @@ final class InstallViewModel: ObservableObject {
         wireless = WirelessPairing()
         let documents = FileManager.default.urls(for: .documentDirectory, in: .userDomainMask)[0]
         pairingURL = documents.appendingPathComponent("pairing.plist")
+        if let storedDate = UserDefaults.standard.object(forKey: "lastAuthorizedAt") as? Date {
+            authorizationDate = storedDate
+        }
+        authorizedUDID = UserDefaults.standard.string(forKey: "lastAuthorizedUDID")
         loadStoredPairing()
 
         // Forward nested ObservableObject changes so views observing this model
@@ -322,6 +328,35 @@ final class InstallViewModel: ObservableObject {
         return InstallStage.allCases
     }
 
+    // MARK: - Device authorization status
+
+    var isReauthorizing: Bool {
+        isInstalling && activeSource == .reauthorize
+    }
+
+    var authorizationStatusTitle: String {
+        if isReauthorizing { return "授权中…" }
+        return authorizationDate == nil ? "未授权" : "已授权"
+    }
+
+    var authorizationStatusSymbol: String {
+        if isReauthorizing { return "arrow.triangle.2.circlepath" }
+        return authorizationDate == nil ? "circle" : "checkmark.circle.fill"
+    }
+
+    var authorizationStatusTint: Color {
+        if isReauthorizing { return Theme.warning }
+        return authorizationDate == nil ? Color.secondary : Theme.accent
+    }
+
+    var authorizationDetail: String? {
+        guard let authorizationDate else { return nil }
+        let formatter = DateFormatter()
+        formatter.dateStyle = .medium
+        formatter.timeStyle = .short
+        return "上次授权：\(formatter.string(from: authorizationDate))"
+    }
+
     func cancelInstall() {
         guard isInstalling, !cancelRequested else { return }
         cancelRequested = true
@@ -377,6 +412,12 @@ final class InstallViewModel: ObservableObject {
             progress = max(progress, min(1, mapped))
         case .log(let line):
             appendLog(line)
+        case .authorized(let udid):
+            let now = Date()
+            authorizationDate = now
+            authorizedUDID = udid
+            UserDefaults.standard.set(now, forKey: "lastAuthorizedAt")
+            UserDefaults.standard.set(udid, forKey: "lastAuthorizedUDID")
         case .finished(let report):
             receivedFinished = true
             self.report = report
