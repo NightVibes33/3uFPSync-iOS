@@ -29,6 +29,10 @@ expect(check == 0x31C3, "CRC-16/XMODEM check value for 123456789 is 0x31C3 (got 
 
 // MARK: - Pack roundtrip
 
+expect(ThreeUPack.normalizedUDIDHex("00008110-000A1C2E0E61801E") == "00008110000A1C2E0E61801E",
+       "UDID dashes removed, uppercase hex preserved")
+expect(ThreeUPack.normalizedUDIDHex("not-a-udid") == nil, "non-hex UDID rejected")
+
 let udid = "0123456789abcdef01234567"
 let region = ThreeUPack.step2Region(udidHex: udid)
 expect(ThreeUPack.readUInt32(region, 0) == 24, "step2 region starts with little-endian 24")

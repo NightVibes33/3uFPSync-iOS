@@ -19,12 +19,8 @@ enum ThreeUClient {
     // MARK: - Step 2
 
     static func step2(udid: String, log: @escaping (String) -> Void) throws -> Step2Result {
-        let hex = udid
-            .trimmingCharacters(in: .whitespacesAndNewlines)
-            .replacingOccurrences(of: "-", with: "")
-            .lowercased()
-        guard hex.count == 24, hex.allSatisfy({ $0.isHexDigit }) else {
-            throw Failure(message: "UDID 不是 24 位十六进制：\(udid)")
+        guard let hex = ThreeUPack.normalizedUDIDHex(udid) else {
+            throw Failure(message: "UDID 不是十六进制：\(udid)")
         }
         let region = ThreeUPack.step2Region(udidHex: hex)
         let body = ThreeUPack.makePack(region: region, kind: ThreeUPack.step2RequestKind)

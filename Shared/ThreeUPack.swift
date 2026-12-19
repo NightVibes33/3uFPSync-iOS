@@ -69,7 +69,18 @@ enum ThreeUPack {
         return Pack(kind: kind, payload: payload, crcMatches: crc16(payload) == crc)
     }
 
-    /// Step-2 region: `u32 len + ASCII UDID` (24 hex chars, no dashes).
+    /// Strip dashes and whitespace from a device UDID. Case is preserved: the
+    /// 3u endpoint receives exactly the casing the device reports (upstream
+    /// only removes dashes, it never lowercases).
+    static func normalizedUDIDHex(_ raw: String) -> String? {
+        let hex = raw
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+            .replacingOccurrences(of: "-", with: "")
+        guard !hex.isEmpty, hex.allSatisfy({ $0.isHexDigit }) else { return nil }
+        return hex
+    }
+
+    /// Step-2 region: `u32 len + ASCII UDID` (hex chars, no dashes).
     static func step2Region(udidHex: String) -> Data {
         let ascii = Data(udidHex.utf8)
         var region = Data()
