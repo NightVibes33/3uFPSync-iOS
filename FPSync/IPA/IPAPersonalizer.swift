@@ -17,7 +17,6 @@ enum IPAPersonalizerError: LocalizedError {
     case unsupported(String)
     case sinfMalformed(String)
     case sinfNotC1F2
-    case credentialMismatch
     case unencryptedIPA
     case cryptoFailed(String)
     case ioFailed(String)
@@ -40,8 +39,6 @@ enum IPAPersonalizerError: LocalizedError {
             return "SINF 结构无效：\(message)"
         case .sinfNotC1F2:
             return "该 IPA 的 SINF 不是 c1f2 凭证加密"
-        case .credentialMismatch:
-            return "该 IPA 的 SINF 无法用提供的原始凭证解密（凭证错误或不是对应账号的包）"
         case .unencryptedIPA:
             return "仅支持 App Store 下架的加密 IPA；未加密或已解密的 IPA 不提供安装"
         case .cryptoFailed(let message):
@@ -60,9 +57,7 @@ enum IPAPersonalizer {
 
     /// 将 App Store 加密 IPA（SINF 由 c1f2 凭证加密）重新个性化到目标 selector。
     /// 未加密 / 已解密（无 SINF）的 IPA 会被拒绝。同步执行，调用方应在后台队列调用。
-    static func personalize(ipaURL: URL, outputURL: URL,
-                            sourceCredentialHex: String? = nil,
-                            log: @escaping (String) -> Void) throws -> IPAPersonalizeResult {
+    static func personalize(ipaURL: URL, outputURL: URL, log: @escaping (String) -> Void) throws -> IPAPersonalizeResult {
         log("打开 IPA：\(ipaURL.lastPathComponent)")
         let archive: ZipArchive
         do {
@@ -79,13 +74,6 @@ enum IPAPersonalizer {
         }
         log("发现 \(sinfIndices.count) 个 SINF")
 
-        let trimmedSource = sourceCredentialHex?
-            .trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        let sourceCredential = trimmedSource.isEmpty ? credentialHex : trimmedSource
-        if sourceCredential.lowercased() != credentialHex.lowercased() {
-            log("使用自定义原始凭证解密 SINF（目标仍为 c1f2）")
-        }
-
         var replacements: [Int: Data] = [:]
         var modifiedCount = 0
         var skippedCount = 0
@@ -93,11 +81,7 @@ enum IPAPersonalizer {
         for index in sinfIndices {
             let entry = archive.entries[index]
             let oldData = try archive.readEntryPayload(index: index, maxBytes: maxSINFBytes)
-            let outcome = try SINFProcessor.process(
-                sinfData: oldData,
-                sourceCredentialHex: sourceCredential,
-                targetCredentialHex: credentialHex
-            ) { message in
+            let outcome = try SINFProcessor.process(sinfData: oldData, credentialHex: credentialHex) { message in
                 log("[\(entry.nameString)] \(message)")
             }
             if outcome.modified {

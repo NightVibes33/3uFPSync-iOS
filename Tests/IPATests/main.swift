@@ -75,32 +75,6 @@ private func staleInnerNameSINF(original: Data, credentialHex: String) throws ->
     return Data(try SINFAtomCodec.serialize([SINFAtom(type: "sinf", payload: try SINFAtomCodec.serialize(rootChildren))]))
 }
 
-/// Re-encrypt the sample SINF priv under another account credential while
-/// keeping the outer selector/name unchanged (tests source != target rewrap).
-private func reencryptedSINF(original: Data, sourceCredentialHex: String) throws -> Data {
-    let decrypted = try SINFProcessor.decrypt(sinfData: original, credentialHex: IPAPersonalizer.credentialHex)
-    let bytes = [UInt8](original)
-    let roots = try SINFAtomCodec.parse(bytes)
-    var rootChildren = try SINFAtomCodec.parse(roots[0].payload)
-    let schiIndex = rootChildren.firstIndex(where: { $0.type == "schi" })!
-    var schiAtoms = try SINFAtomCodec.parse(rootChildren[schiIndex].payload)
-    let nameAtom = schiAtoms[schiAtoms.firstIndex(where: { $0.type == "name" })!]
-    var nameBytes: [UInt8] = []
-    for byte in nameAtom.payload { if byte == 0 { break }; nameBytes.append(byte) }
-    let iviv = schiAtoms[schiAtoms.firstIndex(where: { $0.type == "iviv" })!].payload
-    let credential = try SINFProcessor.credentialBytes(sourceCredentialHex)
-    let key = Data(SINFKeybagCrypto.xorCredential(credential))
-    let iv = try SINFKeybagCrypto.md5(Data(nameBytes + iviv))
-    let cipher = try SINFKeybagCrypto.aes128CBC(Data(decrypted.clear), key: key, iv: iv, encrypt: true)
-    var priv = Array(cipher)
-    if decrypted.trailerLength == 8 {
-        priv.append(contentsOf: [UInt8](repeating: 0, count: 8))
-    }
-    schiAtoms[schiAtoms.firstIndex(where: { $0.type == "priv" })!].payload = priv
-    rootChildren[schiIndex].payload = try SINFAtomCodec.serialize(schiAtoms)
-    return Data(try SINFAtomCodec.serialize([SINFAtom(type: "sinf", payload: try SINFAtomCodec.serialize(rootChildren))]))
-}
-
 private func testLE16(_ value: UInt16) -> Data {
     Data([UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)])
 }
@@ -241,34 +215,6 @@ private func runTests() throws {
     let staleNameBytes = Array(staleDec.clear[staleNameAtom.payloadOffset..<(staleNameAtom.payloadOffset + staleNameAtom.payloadLength)])
     let firstZero = staleNameBytes.firstIndex(of: 0) ?? staleNameBytes.count
     expect(String(decoding: staleNameBytes[..<firstZero], as: UTF8.self) == "Anonymous", "inner name rewritten to Anonymous")
-
-    // 其它账号凭证加密的 SINF：默认 c1f2 报错；提供原始凭证后可重包到 c1f2
-    let foreignCredential = "00112233445566778899aabbccddeeff"
-    let foreignSINF = try reencryptedSINF(original: inputSINF, sourceCredentialHex: foreignCredential)
-    do {
-        _ = try SINFProcessor.process(sinfData: foreignSINF, credentialHex: IPAPersonalizer.credentialHex, log: { _ in })
-        failures += 1
-        print("FAIL - foreign credential SINF should be rejected with default credential")
-    } catch {
-        expect(error.localizedDescription == "该 IPA 的 SINF 不是 c1f2 凭证加密", "foreign credential rejected with c1f2 error")
-    }
-    do {
-        _ = try SINFProcessor.process(sinfData: foreignSINF, sourceCredentialHex: "ffffffffffffffffffffffffffffffff",
-                                      targetCredentialHex: IPAPersonalizer.credentialHex, log: { _ in })
-        failures += 1
-        print("FAIL - wrong source credential should throw")
-    } catch {
-        expect(error.localizedDescription.contains("无法用提供的原始凭证解密"), "wrong source credential error")
-    }
-    let foreignOutcome = try SINFProcessor.process(sinfData: foreignSINF,
-                                                   sourceCredentialHex: foreignCredential,
-                                                   targetCredentialHex: IPAPersonalizer.credentialHex,
-                                                   log: { _ in })
-    expect(foreignOutcome.modified, "foreign credential SINF is rewrapped")
-    let foreignDec = try SINFProcessor.decrypt(sinfData: foreignOutcome.data, credentialHex: IPAPersonalizer.credentialHex)
-    expect(foreignDec.user == SINFProcessor.targetUser && foreignDec.key == SINFProcessor.targetKey, "rewrapped foreign SINF selector is target")
-    expect(foreignDec.name == "Anonymous", "rewrapped foreign SINF name is Anonymous")
-    expect(foreignDec.clear == originalDec.clear, "rewrapped foreign SINF preserves clear content")
 
     // 错误 credential 必须给出指定中文错误
     do {

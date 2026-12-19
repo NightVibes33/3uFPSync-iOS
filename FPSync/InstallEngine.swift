@@ -71,7 +71,6 @@ enum InstallEngine {
         let peerIP: String
         let lockdownPort: UInt16
         let remotePairingPort: UInt16
-        var ipaCredentialHex: String? = nil
     }
 
     /// Name of the IPA bundled with the app (added as a bundle resource).

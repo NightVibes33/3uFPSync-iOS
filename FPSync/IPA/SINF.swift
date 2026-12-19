@@ -133,25 +133,9 @@ enum SINFProcessor {
     }
 
     static func process(sinfData: Data, credentialHex: String, log: (String) -> Void) throws -> SINFProcessOutcome {
-        try process(sinfData: sinfData, sourceCredentialHex: credentialHex,
-                    targetCredentialHex: credentialHex, log: log)
-    }
-
-    /// Decrypt `priv` with the IPA's original credential, rewrite selectors/name,
-    /// and re-encrypt `priv` under the target (c1f2) credential.
-    static func process(sinfData: Data, sourceCredentialHex: String, targetCredentialHex: String,
-                        log: (String) -> Void) throws -> SINFProcessOutcome {
         let originalBytes = [UInt8](sinfData)
         let parsed = try parseStructure(originalBytes)
-        let decrypted: SINFDecrypted
-        do {
-            decrypted = try decrypt(parsed: parsed, credentialHex: sourceCredentialHex)
-        } catch IPAPersonalizerError.sinfNotC1F2 {
-            if sourceCredentialHex.lowercased() != IPAPersonalizer.credentialHex.lowercased() {
-                throw IPAPersonalizerError.credentialMismatch
-            }
-            throw IPAPersonalizerError.sinfNotC1F2
-        }
+        let decrypted = try decrypt(parsed: parsed, credentialHex: credentialHex)
         let clear = decrypted.clear
         let innerAtoms = try SINFAtomCodec.parseInner(clear)
 
@@ -177,17 +161,12 @@ enum SINFProcessor {
         }
 
         if outerIsTarget && innerIsTarget {
-            // Only skip when priv already decrypts under the target credential
-            // (an IPA still wrapped with another account's credential must be re-encrypted).
-            if (try? decrypt(parsed: parsed, credentialHex: targetCredentialHex)) != nil {
-                log("外层 selector/name 已是目标值，解密校验通过，跳过修改")
-                return SINFProcessOutcome(data: sinfData, modified: false)
-            }
-            log("外层 selector/name 已是目标值，但 priv 仍由其它凭证加密，重新用 c1f2 包装")
+            log("外层 selector/name 已是目标值，解密校验通过，跳过修改")
+            return SINFProcessOutcome(data: sinfData, modified: false)
         }
 
-        let targetCredential = try credentialBytes(targetCredentialHex)
-        let credKey = Data(SINFKeybagCrypto.xorCredential(targetCredential))
+        let credential = try credentialBytes(credentialHex)
+        let credKey = Data(SINFKeybagCrypto.xorCredential(credential))
         let iviv = parsed.schiAtoms[parsed.ivivIndex].payload
         guard iviv.count == 16 else {
             throw IPAPersonalizerError.sinfMalformed("iviv 长度不是 16 字节（\(iviv.count)）")
@@ -241,7 +220,7 @@ enum SINFProcessor {
 
         // 自校验：重新解析并用新 outer 字段解密，明文必须逐字节一致。
         let checkParsed = try parseStructure(finalBytes)
-        let checkDecrypted = try decrypt(parsed: checkParsed, credentialHex: targetCredentialHex)
+        let checkDecrypted = try decrypt(parsed: checkParsed, credentialHex: credentialHex)
         guard checkDecrypted.clear == newClear else {
             throw IPAPersonalizerError.cryptoFailed("priv 重新加密后的自校验明文不一致")
         }
