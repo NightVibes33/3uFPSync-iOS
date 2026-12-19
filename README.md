@@ -1,76 +1,76 @@
 # 3uFPSync-iOS
 
-## 功能
+## 这个 App 能做什么
 
-1. **配对**：支持无线自配对（iOS 27，配对码显示在 App 与灵动岛）或导入远程配对文件（RPPairing）。
-2. **内置回环**：App 自带 packet tunnel 回环扩展（`FPSyncTunnel`），把 `10.7.0.1` 反射到本机 `10.7.1.1`，不依赖 LocalDevVPN / StikDebug 等外部 App；外部回环仍可继续使用。
-3. **授权同步**：经 RSD 读取设备信息（UDID、FairPlay 证书、设备类型）→ 3u step2 → ATC `RequestingSync`/`ReadyForSync` → 读取 `/AirFair/sync/afsync.rq(.sig)` → 3u step3 → 写回 `afsync.rs(.sig)` → `FinishedSyncingMetadata`。
-4. **安装内置 LocalDevVPN**：内置上游的 `LocalDevVPN_1.3.0.c1f2.ipa`（已针对 3u 授权重新个性化），完成授权同步后上传到 `/PublicStaging` 并通过 InstallationProxy 安装；若设备上已存在 `com.jkcoxson.LocalDevVPN` 则跳过重复安装。
-5. **安装 3u/c1f2 加密的 App Store 下架 IPA**：从文件 App 选择 `.ipa`（仅限 `priv` 由 3u/c1f2 凭证加密、包含 `SC_Info/*.sinf` 的 App Store 加密包）：自动解析并重写所有 `SC_Info/*.sinf`（selector 改为 `e3cfae50`/`00000002`，buyer 改为 `Anonymous`，priv 解密校验后用 c1f2 重加密），其他条目原样复制，然后上传并通过 InstallationProxy 安装；若同 Bundle ID 已安装则改用 `Upgrade` 命令。**注意：不是从 App Store 直接下载的任意原始加密包都能装；未加密 / 已解密的 IPA 也不提供安装。**
-6. **日志**：安装日志支持查看、复制与导出 txt，带版本/系统/配对方式/隧道/回环头信息。
+- **无线配对**：iOS 27 上可以直接在手机里和自己配对，配对码会显示在 App 和灵动岛；也可以导入电脑生成的远程配对文件。
+- **内置回环**：App 自带一个回环隧道，不装 LocalDevVPN、StikDebug 这些外部 App 也能连上本机服务（想用外部回环也仍然可以）。
+- **3u 授权**：点一下安装或「重新授权」，App 会自动和 3u 服务器完成授权同步，把 3u 的 FairPlay 授权写进这台手机，让手机认得下面说的 3u 加密 App。
+- **一键安装 LocalDevVPN**：App 里已经带了一个处理好的 LocalDevVPN 安装包；手机上已经有 LocalDevVPN 时会自动跳过，不会重复装。
+- **安装 3uTools 下载的加密 IPA**：在「安装」页选择从 3uTools 下载的加密 IPA，App 会自动处理并安装，不挑具体是哪个 App。
+- **安装进度和日志**：整个安装过程有连续的 0–100% 进度、每一步的状态提示，日志可以查看、复制和导出成 txt。
 
-## 支持的加密 IPA 范围
+## 哪些 IPA 能装，哪些不能
 
-- **支持**：App Store 的**原始加密 IPA**，且其 `SC_Info/*.sinf` 中的 `priv` 由 3u/c1f2 凭证加密（3uTools 体系下载的加密包，或已经用 c1f2 重新个性化过的包）。不限定具体 App，只要属于这一类，App 都会自动改写所有 SINF（selector → `e3cfae50`/`00000002`，name → `Anonymous`）并用 c1f2 重新加密 `priv`，然后安装。
-- **不支持**：**从 App Store 直接下载 / 用自己 Apple ID 购买或下载的原始加密 IPA**——它的 SINF 由该账号自己的 FairPlay credential 加密，App 内无法解开，会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」；也不支持未加密 / 已解密（无 SINF）的 IPA。
-- **原因**：3u 授权同步写入设备的 FairPlay keybag 条目是 c1f2 对应的 `e3cfae50`/`00000002`。只有能被 c1f2 解密并重写的 SINF 才能与它匹配；其它账号凭证加密的 `priv` 没有原始 credential 就无法重包。
+**能装：**
+- 从 **3uTools 下载的加密 IPA**（包里有 `SC_Info/*.sinf`，是用 3u 的 c1f2 凭证加密的）。只要是这种包，任意 App 都可以，选文件后 App 会自动处理并安装。
+- App 内置的 LocalDevVPN（已经提前处理好了）。
 
-## 使用
+**不能装：**
+- 自己用 Apple ID 从 App Store 下载的原始加密 IPA —— 它用的是你自己账号的钥匙，我们的 App 解不开，会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」。
+- 已经解密、没有 `SC_Info/*.sinf` 的 IPA。
+- 太老或和这台手机不兼容的 App（可能装得上但打不开）。
 
-1. 打开 3uFPSync-iOS，在「设置」里完成配对（iOS 27 推荐无线配对）。
-2. 在「安装」页打开内置回环（或自行启动外部回环 App）。
-3. 点「安装 LocalDevVPN」或选择 IPA 文件后点「安装此 IPA」。
-4. 安装过程会显示「连接设备 → 授权同步 → 处理 IPA → 上传安装包 → 安装应用 → 完成」各阶段状态；可取消，日志在「设置 → 安装日志」。
+**为什么？** 3u 授权写进手机的钥匙（keybag 条目）对应的是 c1f2 凭证。只有用 c1f2 加密的包，App 才能把它改成和这把钥匙匹配的格式；别的账号加密的包没有原始钥匙，改不了。
+
+## 怎么用
+
+1. 打开 3uFPSync-iOS，在「设置」里完成配对（iOS 27 推荐直接用无线配对）。
+2. 在「安装」页打开「内置回环」（如果已经在用外部回环 App，也可以直接用外部回环）。
+3. 要装 LocalDevVPN 就点「安装 LocalDevVPN」；要装别的 3u 加密 IPA 就点「选择 IPA 文件」，选好后点「安装此 IPA」。
+4. 安装过程中可以看到每个阶段的进度；失败时会显示具体原因，日志在「设置 → 安装日志」里。
+
+## 授权会一直有效吗
+
+- 授权写入后，**普通重启、系统更新、卸载重装 App 都不会丢**。
+- 只有 **抹掉手机、恢复出厂、恢复系统备份** 会清掉授权；之后到「设置 → 设备授权 → 重新授权」点一下即可。
+- 「设置 → 设备授权」里也能看到当前授权状态和上次授权时间。
 
 ## 已知限制
 
-- 完整授权与安装需要**远程配对记录**（RPPairing）：iOS 27 无线自配对或导入远程配对文件；传统 lockdown 配对文件仅保留读取能力，无法完成安装流程。
-- 只支持 App Store 下架的加密 IPA：SINF 必须由 `c1f2` 凭证加密（3uTools 体系）；其它账号凭证加密的 IPA 会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」，未加密 / 已解密（无 SINF）的 IPA 会提示「仅支持 App Store 下架的加密 IPA；未加密或已解密的 IPA 不提供安装」。
-- 依赖 3u 服务端 `a2-s.3u.com` 的 step2 / step3 接口可用；设备授权写入后 keybag 条目与重打包 selector 匹配才能安装成功。
-- 设备授权写入后会持久保留：普通重启、系统更新、卸载重装 App 不影响；抹掉设备 / 恢复出厂 / 恢复系统备份会清掉 keybag 授权，需要重新跑一次授权同步——可点 App「设置 → 设备授权 → 重新授权」。
-- 首次打开内置回环需要在系统弹窗允许 VPN 配置；未签名 IPA 重新签名时必须带上文 entitlements。
+- 安装需要**远程配对记录**（无线配对或导入远程配对文件）；传统 lockdown 配对文件只能读信息，不能完成安装。
+- 只支持 **3uTools 下载的常规加密 IPA**（c1f2 凭证、SINF 格式正常）；自己 Apple ID 的原始包、已解密包、SINF 格式特别老或特殊的包不行。
+- 需要 3u 服务（`a2-s.3u.com`）可用，并且设备已经完成授权。
+- 内置回环第一次打开时要在系统弹窗里允许 VPN 配置；重新签名 IPA 时必须带上后面说的 entitlements。
+- 安装时如果手机上正在运行内置回环 VPN，请先关掉再装新版本 App。
 
 ## 签名注意
 
-CI 构建的是**未签名** IPA（`CODE_SIGNING_ALLOWED=NO`），entitlements 不会写入二进制。自行签名 / 重签名时必须注入：
+CI 构建的是**未签名** IPA，重新签名时必须注入：
 
 - 主 App `FPSync.app`：`Support/FPSync.entitlements`
 - 回环扩展 `PlugIns/FPSyncTunnel.appex`：`Support/FPSyncTunnel.entitlements`（与主 App 同一 Team ID / 描述文件）
 
-内置回环依赖 `com.apple.developer.networking.networkextension`（packet-tunnel-provider）与 `com.apple.developer.networking.vpn.api`（allow-vpn）。
+内置回环需要签名里带 `com.apple.developer.networking.networkextension`（packet-tunnel-provider）和 `com.apple.developer.networking.vpn.api`（allow-vpn）权限；没有这些权限时关掉内置回环、改用外部回环即可。
 
 ## 目录
 
-- `FPSync/`：安装流程与界面（`InstallEngine+Flow.swift`、`AfcIO.swift`、`InstallViewModel.swift`、`ContentView.swift`、`SettingsView.swift`）
-- `FPSync/IPA/`：SINF 重新个性化与 ZIP 重写（`SINF.swift`、`ZipArchive.swift`、`IPAPersonalizer.swift`、`Crypto.swift`）
-- `Shared/`：协议与共享模型（`ThreeUPack.swift`、`AtcFraming.swift`、`PairingRecord.swift`、`CancelToken.swift`、`TunnelConstants.swift`）
-- `FPSyncTunnel/`：内置回环 PacketTunnelProvider 扩展
-- `FPSyncWidgets/`：无线配对 PIN 的 Live Activity 扩展
-- `Tests/ProtocolTests/`：CRC、PackType（step2/step3）、ATC 帧、配对识别测试
-- `Tests/IPATests/`：SINF 解析/重打包与 ZIP 重写测试
+- `FPSync/`：安装流程与界面
+- `FPSync/IPA/`：IPA 里的 SINF 改写与 ZIP 重写
+- `Shared/`：协议与共享模型
+- `FPSyncTunnel/`：内置回环扩展
+- `FPSyncWidgets/`：无线配对 PIN 的灵动岛扩展
+- `Tests/ProtocolTests/`、`Tests/IPATests/`：协议与 IPA 处理的测试
 - `Resources/`：内置 `LocalDevVPN_1.3.0.c1f2.ipa`
 
 ## 构建
 
-GitHub Actions 固定选择 Xcode 27，先跑协议单元测试（CRC16、PackType 编解码/step3、ATC 帧、配对文件识别），再构建未签名 IPA 并上传 artifact，不发布发行版。Xcode 工程由固定版本的 XcodeGen 2.49.1 从 `project.yml` 生成。
+GitHub Actions 固定使用 Xcode 27，先跑协议测试和 IPA 测试，再构建未签名 IPA 并上传 artifact，不发布发行版。Xcode 工程由 XcodeGen 2.49.1 从 `project.yml` 生成。
 
-本地运行 host 测试：
-
-```sh
-swiftc -O -o /tmp/protocol-tests \
-  Shared/ThreeUPack.swift Shared/AtcFraming.swift Shared/PairingRecord.swift \
-  Tests/ProtocolTests/main.swift && /tmp/protocol-tests
-
-swiftc -O -o /tmp/ipa-tests \
-  FPSync/IPA/Crypto.swift FPSync/IPA/SINF.swift FPSync/IPA/ZipArchive.swift \
-  FPSync/IPA/IPAPersonalizer.swift Tests/IPATests/main.swift && /tmp/ipa-tests
-```
-
-底层 lockdown/RSD/AFC/InstallationProxy 与 ATC 原始流读写使用 [jkcoxson/idevice](https://github.com/jkcoxson/idevice) 的 FFI（MIT），以 `Vendor/IDevice.xcframework` 形式随仓库提供。SINF 格式与 FairPlay 参考 [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt) 与 [fairplay-scinfo](https://github.com/vnc0/fairplay-scinfo)。
+底层设备通信使用 [jkcoxson/idevice](https://github.com/jkcoxson/idevice) 的 FFI（MIT）；SINF 格式参考 [fairplay-decrypt](https://github.com/EthanArbuckle/fairplay-decrypt) 和 [fairplay-scinfo](https://github.com/vnc0/fairplay-scinfo)。
 
 ## 致谢
 
-协议研究来自 [khanhduytran0/3uFPSync](https://github.com/khanhduytran0/3uFPSync)（MIT）。内置的 LocalDevVPN IPA 来自该仓库，用于验证整条安装链路。
+协议研究来自 [khanhduytran0/3uFPSync](https://github.com/khanhduytran0/3uFPSync)（MIT）；内置的 LocalDevVPN IPA 来自该仓库。
 
 ## 许可
 
