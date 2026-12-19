@@ -6,13 +6,13 @@
 2. **内置回环**：App 自带 packet tunnel 回环扩展（`FPSyncTunnel`），把 `10.7.0.1` 反射到本机 `10.7.1.1`，不依赖 LocalDevVPN / StikDebug 等外部 App；外部回环仍可继续使用。
 3. **授权同步**：经 RSD 读取设备信息（UDID、FairPlay 证书、设备类型）→ 3u step2 → ATC `RequestingSync`/`ReadyForSync` → 读取 `/AirFair/sync/afsync.rq(.sig)` → 3u step3 → 写回 `afsync.rs(.sig)` → `FinishedSyncingMetadata`。
 4. **安装内置 LocalDevVPN**：内置上游的 `LocalDevVPN_1.3.0.c1f2.ipa`（已针对 3u 授权重新个性化），完成授权同步后上传到 `/PublicStaging` 并通过 InstallationProxy 安装；若设备上已存在 `com.jkcoxson.LocalDevVPN` 则跳过重复安装。
-5. **安装 App Store 下架的任意加密 IPA**：从文件 App 选择 `.ipa`（必须是由 3u/c1f2 凭证加密、包含 `SC_Info/*.sinf` 的 App Store 加密包）：自动解析并重写所有 `SC_Info/*.sinf`（selector 改为 `e3cfae50`/`00000002`，buyer 改为 `Anonymous`，priv 解密校验后用 c1f2 重加密），其他条目原样复制，然后上传并通过 InstallationProxy 安装；若同 Bundle ID 已安装则改用 `Upgrade` 命令。**未加密或已解密的 IPA 会被拒绝，不提供安装服务。**
+5. **安装 3u/c1f2 加密的 App Store 下架 IPA**：从文件 App 选择 `.ipa`（仅限 `priv` 由 3u/c1f2 凭证加密、包含 `SC_Info/*.sinf` 的 App Store 加密包）：自动解析并重写所有 `SC_Info/*.sinf`（selector 改为 `e3cfae50`/`00000002`，buyer 改为 `Anonymous`，priv 解密校验后用 c1f2 重加密），其他条目原样复制，然后上传并通过 InstallationProxy 安装；若同 Bundle ID 已安装则改用 `Upgrade` 命令。**注意：不是从 App Store 直接下载的任意原始加密包都能装；未加密 / 已解密的 IPA 也不提供安装。**
 6. **日志**：安装日志支持查看、复制与导出 txt，带版本/系统/配对方式/隧道/回环头信息。
 
 ## 支持的加密 IPA 范围
 
 - **支持**：App Store 的**原始加密 IPA**，且其 `SC_Info/*.sinf` 中的 `priv` 由 3u/c1f2 凭证加密（3uTools 体系下载的加密包，或已经用 c1f2 重新个性化过的包）。不限定具体 App，只要属于这一类，App 都会自动改写所有 SINF（selector → `e3cfae50`/`00000002`，name → `Anonymous`）并用 c1f2 重新加密 `priv`，然后安装。
-- **不支持**：用自己 Apple ID 购买/下载的原始加密 IPA——它的 SINF 由该账号自己的 FairPlay credential 加密，App 内无法解开，会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」；也不支持未加密 / 已解密（无 SINF）的 IPA。
+- **不支持**：**从 App Store 直接下载 / 用自己 Apple ID 购买或下载的原始加密 IPA**——它的 SINF 由该账号自己的 FairPlay credential 加密，App 内无法解开，会提示「该 IPA 的 SINF 不是 c1f2 凭证加密」；也不支持未加密 / 已解密（无 SINF）的 IPA。
 - **原因**：3u 授权同步写入设备的 FairPlay keybag 条目是 c1f2 对应的 `e3cfae50`/`00000002`。只有能被 c1f2 解密并重写的 SINF 才能与它匹配；其它账号凭证加密的 `priv` 没有原始 credential 就无法重包。
 
 ## 使用
