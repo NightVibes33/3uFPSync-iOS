@@ -415,6 +415,43 @@ enum AtcHandshake {
         return .failure(Failure(message: "已发送 RequestingSync，但没等到 ReadyForSync"))
     }
 
+    /// Send `FinishedSyncingMetadata` and wait briefly for `SyncFinished`.
+    /// The caller may close the ATC stream afterwards.
+    static func finishSync(connection: AtcConnection, cancelToken: CancelToken,
+                           timeout: TimeInterval = 15,
+                           log: @escaping (String) -> Void) -> Result<Void, Failure> {
+        let params: [String: Any] = [
+            "SyncTypes": ["VoiceMemo": 1, "Ringtone": 1, "Media": 1],
+            "DataclassAnchors": ["Data": "0", "Book": "0", "Media": "0"],
+        ]
+        if let error = connection.send(command: "FinishedSyncingMetadata", session: 1, params: params) {
+            return .failure(Failure(message: "发送 FinishedSyncingMetadata 失败：\(error)"))
+        }
+        let deadline = ProcessInfo.processInfo.systemUptime + timeout
+        let watchFlag = WatchFlag()
+        DispatchQueue.global(qos: .utility).async {
+            while !watchFlag.stopped {
+                if cancelToken.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
+                    connection.forceClose()
+                    break
+                }
+                usleep(200_000)
+            }
+        }
+        defer { watchFlag.stop() }
+        for index in 0..<5 {
+            if cancelToken.isCancelled {
+                return .failure(Failure(message: "已取消"))
+            }
+            guard let message = connection.nextFrame() else { break }
+            log("ATC ← finish[\(index)] \(summary(message))")
+            if message["Command"] as? String == "SyncFinished" {
+                break
+            }
+        }
+        return .success(())
+    }
+
     private static func readCheckinReply(connection: AtcConnection, cancelToken: CancelToken,
                                         deadline: TimeInterval, timeout: TimeInterval)
         -> Result<[String: Any], Failure> {

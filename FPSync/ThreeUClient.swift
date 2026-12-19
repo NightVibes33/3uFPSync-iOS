@@ -1,14 +1,21 @@
 import Foundation
 
-// 3uTools AirFair registration endpoint, step 2 only.
+// 3uTools AirFair registration endpoint, step 2 + step 3.
 //
 // Step 2 POSTs a `PackType` (encoding/CRC in Shared/ThreeUPack.swift) carrying
 // the ASCII UDID (no dashes) to a2-s.3u.com and receives type 0x64cb:
 // `u32 value + u32 len + Grappa`. That Grappa goes into ATC's `RequestingSync`.
 //
-// Deliberately probe-only: no step 3, no afsync.rs / 3utools.acc writes.
-enum ThreeUClient {
+// Step 3 POSTs type 0x64cc with FairPlay info, the step-2 value, the
+// ReadyForSync Grappa and `/AirFair/sync/afsync.rq(.sig)`, and receives type
+// 0x64cd: `u32 rs_len + rs`, `u32 sig_len + sig`, `u32 numbers_len + numbers`.
+//
+// Both requests share one URLSession and the `Set-Cookie` values (e.g.
+// `asi=1`) returned by step 2. Cookies are parsed and replayed manually for
+// determinism, while `httpShouldSetCookies` stays enabled as well.
+final class ThreeUClient {
     typealias Step2Result = ThreeUPack.Step2Result
+    typealias Step3Result = ThreeUPack.Step3Result
     typealias Failure = ThreeUPack.Failure
 
     private static let endpoint = URL(string: "https://a2-s.3u.com?pc_vs=9.01.010")!
@@ -16,25 +23,88 @@ enum ThreeUClient {
         "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 "
         + "(KHTML, like Gecko) Chrome/126.0.0.0 Safari/537.36"
 
+    private let session: URLSession
+    private var cookieOrder: [String] = []
+    private var cookieValues: [String: String] = [:]
+
+    init() {
+        let config = URLSessionConfiguration.ephemeral
+        config.timeoutIntervalForRequest = 15
+        config.timeoutIntervalForResource = 25
+        config.httpShouldSetCookies = true
+        config.httpCookieAcceptPolicy = .always
+        session = URLSession(configuration: config)
+    }
+
+    deinit {
+        session.finishTasksAndInvalidate()
+    }
+
     // MARK: - Step 2
 
-    static func step2(udid: String, log: @escaping (String) -> Void) throws -> Step2Result {
+    func step2(udid: String, log: @escaping (String) -> Void) throws -> Step2Result {
         guard let hex = ThreeUPack.normalizedUDIDHex(udid) else {
             throw Failure(message: "UDID 不是十六进制：\(udid)")
         }
         let region = ThreeUPack.step2Region(udidHex: hex)
         let body = ThreeUPack.makePack(region: region, kind: ThreeUPack.step2RequestKind)
-        log("3u step2 POST \(endpoint.absoluteString) udid=\(dashed(hex)) body=\(body.count) 字节")
+        log("3u step2 POST \(Self.endpoint.absoluteString) udid=\(Self.dashed(hex)) body=\(body.count) 字节")
 
         let response = try post(body: body, label: "step2", log: log)
         let result = try ThreeUPack.parseStep2Response(response)
         if !result.crcMatches {
             log("3u step2 WARN CRC 不匹配（继续解析）")
         }
-        log(String(format: "step2 响应值=0x%08x grappa=%d 字节 %@",
-                   result.value, result.grappa.count, hexPrefix(result.grappa)))
+        log(String(format: "step2 响应值=0x%08x grappa=%ld 字节 ", result.value, result.grappa.count)
+            + Self.hexPrefix(result.grappa))
         return result
     }
+
+    /// Convenience for callers that only need a one-shot step 2.
+    /// (The extra defaulted parameter keeps the static selector distinct from
+    /// the instance `step2(udid:log:)`; call sites still pass just udid + log.)
+    static func step2(udid: String, log: @escaping (String) -> Void,
+                      client: ThreeUClient = ThreeUClient()) throws -> Step2Result {
+        try client.step2(udid: udid, log: log)
+    }
+
+    // MARK: - Step 3
+
+    func step3(deviceType: UInt32,
+               keyTypeSupport: UInt32,
+               step2Value: UInt32,
+               udid: String,
+               certificate: Data,
+               readyGrappa: Data,
+               rq: Data,
+               rqSig: Data,
+               log: @escaping (String) -> Void) throws -> Step3Result {
+        let region = try ThreeUPack.buildStep3Region(
+            deviceType: deviceType,
+            keyTypeSupport: keyTypeSupport,
+            step2Value: step2Value,
+            udidHex: udid,
+            certificate: certificate,
+            readyGrappa: readyGrappa,
+            rq: rq,
+            rqSig: rqSig)
+        let body = ThreeUPack.makePack(region: region, kind: ThreeUPack.step3RequestKind)
+        log("3u step3 POST \(Self.endpoint.absoluteString) "
+            + String(format: "type=%u key=%u step2=0x%08x", deviceType, keyTypeSupport, step2Value)
+            + " cert=\(certificate.count) readyGrappa=\(readyGrappa.count) "
+            + "rq=\(rq.count) rqSig=\(rqSig.count) body=\(body.count) 字节")
+
+        let response = try post(body: body, label: "step3", log: log)
+        let result = try ThreeUPack.parseStep3Response(response)
+        if !result.crcMatches {
+            log("3u step3 WARN CRC 不匹配（继续解析）")
+        }
+        log("step3 响应 rs=\(result.rs.count) 字节 rs.sig=\(result.rsSig.count) 字节 "
+            + "numbers=\(result.numbers.count) 字节")
+        return result
+    }
+
+    // MARK: - Helpers
 
     private static func hexPrefix(_ data: Data, _ count: Int = 16) -> String {
         data.prefix(count).map { String(format: "%02x", $0) }.joined()
@@ -45,25 +115,50 @@ enum ThreeUClient {
         return "\(hex.prefix(8))-\(hex.dropFirst(8))"
     }
 
+    // MARK: - Cookies
+
+    private var cookieHeader: String {
+        cookieOrder.compactMap { name in
+            guard let value = cookieValues[name] else { return nil }
+            return "\(name)=\(value)"
+        }.joined(separator: "; ")
+    }
+
+    /// Parse one or more comma-joined `Set-Cookie` header values and keep
+    /// only `name=value` pairs (attributes such as `Path` / `Expires` ignored).
+    private func storeCookies(from header: String) {
+        for part in header.components(separatedBy: ",") {
+            guard let first = part
+                .split(separator: ";", maxSplits: 1, omittingEmptySubsequences: false)
+                .first else { continue }
+            let pair = String(first).trimmingCharacters(in: .whitespacesAndNewlines)
+            guard let equals = pair.firstIndex(of: "=") else { continue }
+            let name = pair[..<equals].trimmingCharacters(in: .whitespacesAndNewlines)
+            let value = pair[pair.index(after: equals)...].trimmingCharacters(in: .whitespacesAndNewlines)
+            guard !name.isEmpty, !name.contains(where: { $0.isWhitespace }) else { continue }
+            if let existing = cookieOrder.firstIndex(of: name) {
+                cookieOrder.remove(at: existing)
+            }
+            cookieOrder.append(name)
+            cookieValues[name] = value
+        }
+    }
+
     // MARK: - HTTP
 
-    private static func post(body: Data, label: String,
-                             log: @escaping (String) -> Void) throws -> Data {
-        let config = URLSessionConfiguration.ephemeral
-        config.timeoutIntervalForRequest = 15
-        config.timeoutIntervalForResource = 25
-        config.httpShouldSetCookies = true
-        config.httpCookieAcceptPolicy = .always
-        let session = URLSession(configuration: config)
-        defer { session.finishTasksAndInvalidate() }
-
-        var request = URLRequest(url: endpoint, timeoutInterval: 15)
+    private func post(body: Data, label: String,
+                      log: @escaping (String) -> Void) throws -> Data {
+        var request = URLRequest(url: Self.endpoint, timeoutInterval: 15)
         request.httpMethod = "POST"
         request.httpBody = body
-        request.setValue(userAgent, forHTTPHeaderField: "User-Agent")
+        request.setValue(Self.userAgent, forHTTPHeaderField: "User-Agent")
         request.setValue("application/x-www-form-urlencoded", forHTTPHeaderField: "Content-Type")
         request.setValue("*/*", forHTTPHeaderField: "Accept")
         request.setValue("", forHTTPHeaderField: "Expect")
+        let existingCookies = cookieHeader
+        if !existingCookies.isEmpty {
+            request.setValue(existingCookies, forHTTPHeaderField: "Cookie")
+        }
 
         let semaphore = DispatchSemaphore(value: 0)
         let box = ResponseBox()
@@ -72,7 +167,13 @@ enum ThreeUClient {
             box.error = error
             if let http = response as? HTTPURLResponse {
                 box.status = http.statusCode
-                box.cookies = http.allHeaderFields["Set-Cookie"] as? String
+                for (key, value) in http.allHeaderFields {
+                    if let keyString = key as? String,
+                       keyString.caseInsensitiveCompare("Set-Cookie") == .orderedSame,
+                       let valueString = value as? String {
+                        box.setCookieHeaders.append(valueString)
+                    }
+                }
             }
             semaphore.signal()
         }
@@ -87,8 +188,12 @@ enum ThreeUClient {
         guard let data = box.data else {
             throw Failure(message: "\(label) 没有响应数据")
         }
+        for header in box.setCookieHeaders {
+            storeCookies(from: header)
+        }
         log("\(label) HTTP \(box.status) len=\(data.count)"
-            + (box.cookies.map { " set-cookie=\($0)" } ?? ""))
+            + (box.setCookieHeaders.isEmpty ? "" : " set-cookie=\(box.setCookieHeaders.joined(separator: " | "))")
+            + (cookieHeader.isEmpty ? "" : " cookie=\(cookieHeader)"))
         guard (200..<300).contains(box.status) else {
             throw Failure(message: "\(label) HTTP \(box.status)")
         }
@@ -99,6 +204,6 @@ enum ThreeUClient {
         var data: Data?
         var error: Error?
         var status = 0
-        var cookies: String?
+        var setCookieHeaders: [String] = []
     }
 }

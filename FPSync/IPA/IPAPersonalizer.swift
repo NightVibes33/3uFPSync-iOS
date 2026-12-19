@@ -1,0 +1,134 @@
+import Foundation
+
+struct IPAPersonalizeResult {
+    let bundleIdentifier: String?
+    let displayName: String?
+    let modifiedSINFs: Int
+    let skippedSINFs: Int
+    let totalSINFs: Int
+}
+
+enum IPAPersonalizerError: LocalizedError {
+    case invalidInput(String)
+    case invalidZIP(String)
+    case zip64Unsupported
+    case unsafePath(String)
+    case duplicateEntry(String)
+    case unsupported(String)
+    case sinfMalformed(String)
+    case sinfNotC1F2
+    case cryptoFailed(String)
+    case ioFailed(String)
+
+    var errorDescription: String? {
+        switch self {
+        case .invalidInput(let message):
+            return "输入 IPA 无效：\(message)"
+        case .invalidZIP(let message):
+            return "ZIP 格式错误：\(message)"
+        case .zip64Unsupported:
+            return "不支持 ZIP64 格式的 IPA"
+        case .unsafePath(let name):
+            return "IPA 包含不安全的路径：\(name)"
+        case .duplicateEntry(let name):
+            return "IPA 包含重复条目：\(name)"
+        case .unsupported(let message):
+            return "不支持：\(message)"
+        case .sinfMalformed(let message):
+            return "SINF 结构无效：\(message)"
+        case .sinfNotC1F2:
+            return "该 IPA 的 SINF 不是 c1f2 凭证加密"
+        case .cryptoFailed(let message):
+            return "AES/MD5 加解密失败：\(message)"
+        case .ioFailed(let message):
+            return "读写文件失败：\(message)"
+        }
+    }
+}
+
+enum IPAPersonalizer {
+    static let credentialHex = "c1f2fa8a9545286ebdc7dc59efc4ca3e"
+
+    private static let maxSINFBytes = 16 * 1024 * 1024
+    private static let maxInfoPlistBytes = 8 * 1024 * 1024
+
+    /// 将任意 c1f2 凭证加密的 IPA 的 SINF 重新个性化到目标 selector；
+    /// 无 SINF 的 IPA 原样复制。同步执行，调用方应在后台队列调用。
+    static func personalize(ipaURL: URL, outputURL: URL, log: @escaping (String) -> Void) throws -> IPAPersonalizeResult {
+        log("打开 IPA：\(ipaURL.lastPathComponent)")
+        let archive: ZipArchive
+        do {
+            archive = try ZipArchive(url: ipaURL)
+        } catch let error as IPAPersonalizerError {
+            throw error
+        } catch {
+            throw IPAPersonalizerError.ioFailed("无法打开 \(ipaURL.path)：\(error.localizedDescription)")
+        }
+        defer { archive.close() }
+
+        let sinfIndices = archive.entries.indices.filter {
+            archive.entries[$0].nameString.lowercased().hasSuffix(".sinf")
+        }
+        log("发现 \(sinfIndices.count) 个 SINF")
+
+        var replacements: [Int: Data] = [:]
+        var modifiedCount = 0
+        var skippedCount = 0
+
+        for index in sinfIndices {
+            let entry = archive.entries[index]
+            let oldData = try archive.readEntryPayload(index: index, maxBytes: maxSINFBytes)
+            let outcome = try SINFProcessor.process(sinfData: oldData, credentialHex: credentialHex) { message in
+                log("[\(entry.nameString)] \(message)")
+            }
+            if outcome.modified {
+                replacements[index] = outcome.data
+                modifiedCount += 1
+                log("已重新个性化：\(entry.nameString)（\(oldData.count) → \(outcome.data.count) 字节）")
+            } else {
+                skippedCount += 1
+                log("已是目标 selector，跳过：\(entry.nameString)")
+            }
+        }
+
+        let metadata = readInfoPlistMetadata(from: archive, log: log)
+
+        if sinfIndices.isEmpty {
+            log("IPA 中没有 SINF（已解密或未加密），原样透传")
+            try ZipArchive.passThrough(archive: archive, outputURL: outputURL)
+        } else {
+            try ZipArchive.writeRewritten(archive: archive, replacements: replacements, outputURL: outputURL, log: log)
+        }
+        log("已输出：\(outputURL.path)")
+
+        return IPAPersonalizeResult(
+            bundleIdentifier: metadata.bundleIdentifier,
+            displayName: metadata.displayName,
+            modifiedSINFs: modifiedCount,
+            skippedSINFs: skippedCount,
+            totalSINFs: sinfIndices.count
+        )
+    }
+
+    private static func readInfoPlistMetadata(from archive: ZipArchive, log: (String) -> Void) -> (bundleIdentifier: String?, displayName: String?) {
+        guard let index = archive.entries.firstIndex(where: { isMainAppInfoPlist($0.nameString) }) else {
+            return (nil, nil)
+        }
+        do {
+            let data = try archive.readEntryPayload(index: index, maxBytes: maxInfoPlistBytes)
+            let plist = try PropertyListSerialization.propertyList(from: data, options: [], format: nil)
+            guard let dict = plist as? [String: Any] else { return (nil, nil) }
+            let bundleID = dict["CFBundleIdentifier"] as? String
+            let displayName = (dict["CFBundleDisplayName"] as? String) ?? (dict["CFBundleName"] as? String)
+            return (bundleID, displayName)
+        } catch {
+            log("读取 Info.plist 失败（忽略）：\(error.localizedDescription)")
+            return (nil, nil)
+        }
+    }
+
+    private static func isMainAppInfoPlist(_ name: String) -> Bool {
+        let parts = name.split(separator: "/", omittingEmptySubsequences: false).map(String.init)
+        return parts.count == 3 && parts[0] == "Payload" && parts[1].hasSuffix(".app") && parts[2] == "Info.plist"
+    }
+}

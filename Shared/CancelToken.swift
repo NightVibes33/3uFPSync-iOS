@@ -1,6 +1,6 @@
 import Foundation
 
-/// Cross-thread cancellation flag shared between the UI and ProbeEngine.
+/// Cross-thread cancellation flag shared between the UI and the install engine.
 /// A tiny object is simpler and safer to pass through escaping contexts than
 /// an `@escaping () -> Bool` closure (the closure path crashed in Release).
 final class CancelToken {

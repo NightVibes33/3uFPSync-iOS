@@ -3,3 +3,5 @@ Payload/
 *.ipa
 .DS_Store
 FPSync.xcodeproj/
+
+!Resources/LocalDevVPN_1.3.0.c1f2.ipa

@@ -22,6 +22,17 @@ private func expectThrows(_ label: String, _ body: () throws -> Void) {
     }
 }
 
+private func le32(_ value: UInt32) -> Data {
+    var little = value.littleEndian
+    var data = Data()
+    withUnsafeBytes(of: &little) { data.append(contentsOf: $0) }
+    return data
+}
+
+private func expectLE32(_ data: Data, _ offset: Int, _ value: UInt32) -> Bool {
+    data.subdata(in: offset..<(offset + 4)) == le32(value)
+}
+
 // MARK: - CRC-16/XMODEM
 
 let check = ThreeUPack.crc16(Data("123456789".utf8))
@@ -79,6 +90,167 @@ expectThrows("step2 error byte 0xc9 throws") {
 }
 expectThrows("step2 wrong kind throws") {
     _ = try ThreeUPack.parseStep2Response(ThreeUPack.makePack(region: responseRegion, kind: 0x64CC))
+}
+
+// MARK: - Step 3 request region
+
+expect(ThreeUPack.step3RequestKind == 0x64CC, "step3 request kind is 0x64cc")
+expect(ThreeUPack.step3ResponseKind == 0x64CD, "step3 response kind is 0x64cd")
+expect(ThreeUPack.step3ErrorKind == 0x64CF, "step3 error kind is 0x64cf")
+expect(ThreeUPack.step3ErrorCodeKind == 0x64C9, "step3 error-code kind is 0x64c9")
+
+let step3UDID = "00008110-000A1C2E0E61801E"
+let expectedUDIDBytes = Data([0x00, 0x00, 0x81, 0x10, 0x00, 0x0A,
+                              0x1C, 0x2E, 0x0E, 0x61, 0x80, 0x1E])
+let cert = Data([0x01, 0x02, 0x03, 0x04, 0x05])
+let readyGrappa = Data((0..<84).map { UInt8(0x80 + ($0 % 64)) })
+let rq = Data("afsync-rq-payload".utf8)
+let rqSig = Data("afsync-rq-sig".utf8)
+
+let step3Region = try! ThreeUPack.buildStep3Region(
+    deviceType: 358,
+    keyTypeSupport: 1004,
+    step2Value: 0x1234_5678,
+    udidHex: step3UDID,
+    certificate: cert,
+    readyGrappa: readyGrappa,
+    rq: rq,
+    rqSig: rqSig)
+var step3Cursor = 0
+expect(expectLE32(step3Region, step3Cursor, 358), "step3 region deviceType at offset 0")
+step3Cursor += 4
+expect(expectLE32(step3Region, step3Cursor, 1004), "step3 region keyTypeSupport at offset 4")
+step3Cursor += 4
+expect(expectLE32(step3Region, step3Cursor, 0x1234_5678), "step3 region step2Value at offset 8")
+step3Cursor += 4
+expect(expectLE32(step3Region, step3Cursor, 12), "step3 region UDID byte length is 12")
+step3Cursor += 4
+expect(step3Region.subdata(in: step3Cursor..<(step3Cursor + 12)) == expectedUDIDBytes,
+       "step3 region decodes uppercase UDID hex to 12 bytes")
+step3Cursor += 12
+expect(expectLE32(step3Region, step3Cursor, UInt32(cert.count)), "step3 region cert length")
+step3Cursor += 4
+expect(step3Region.subdata(in: step3Cursor..<(step3Cursor + cert.count)) == cert,
+       "step3 region cert bytes")
+step3Cursor += cert.count
+expect(expectLE32(step3Region, step3Cursor, UInt32(readyGrappa.count)),
+       "step3 region readyGrappa length")
+step3Cursor += 4
+expect(step3Region.subdata(in: step3Cursor..<(step3Cursor + readyGrappa.count)) == readyGrappa,
+       "step3 region readyGrappa bytes")
+step3Cursor += readyGrappa.count
+expect(expectLE32(step3Region, step3Cursor, UInt32(rq.count)), "step3 region rq length")
+step3Cursor += 4
+expect(step3Region.subdata(in: step3Cursor..<(step3Cursor + rq.count)) == rq,
+       "step3 region rq bytes")
+step3Cursor += rq.count
+expect(expectLE32(step3Region, step3Cursor, UInt32(rqSig.count)), "step3 region rqSig length")
+step3Cursor += 4
+expect(step3Region.subdata(in: step3Cursor..<(step3Cursor + rqSig.count)) == rqSig,
+       "step3 region rqSig bytes")
+step3Cursor += rqSig.count
+expect(step3Region.count == step3Cursor, "step3 region has exact total length")
+
+let lowercaseStep3Region = try! ThreeUPack.buildStep3Region(
+    deviceType: 358,
+    keyTypeSupport: 1004,
+    step2Value: 0x1234_5678,
+    udidHex: "00008110000a1c2e0e61801e",
+    certificate: cert,
+    readyGrappa: readyGrappa,
+    rq: rq,
+    rqSig: rqSig)
+expect(lowercaseStep3Region == step3Region, "step3 UDID hex decoding is case-insensitive")
+
+expectThrows("buildStep3Region rejects non-hex UDID") {
+    _ = try ThreeUPack.buildStep3Region(deviceType: 1, keyTypeSupport: 1, step2Value: 1,
+                                        udidHex: "zzzz", certificate: cert,
+                                        readyGrappa: readyGrappa, rq: rq, rqSig: rqSig)
+}
+expectThrows("buildStep3Region rejects odd-length UDID hex") {
+    _ = try ThreeUPack.buildStep3Region(deviceType: 1, keyTypeSupport: 1, step2Value: 1,
+                                        udidHex: "ABC", certificate: cert,
+                                        readyGrappa: readyGrappa, rq: rq, rqSig: rqSig)
+}
+
+// MARK: - Step 3 response
+
+let rs = Data((0..<64).map { UInt8($0) })
+let rsSig = Data((0..<21).map { UInt8(0xA0 + $0) })
+let numbers = Data("1,2,3,4,5,7,10,14,19,32,36".utf8)
+var step3ResponseRegion = Data()
+step3ResponseRegion.append(le32(UInt32(rs.count)))
+step3ResponseRegion.append(rs)
+step3ResponseRegion.append(le32(UInt32(rsSig.count)))
+step3ResponseRegion.append(rsSig)
+step3ResponseRegion.append(le32(UInt32(numbers.count)))
+step3ResponseRegion.append(numbers)
+step3ResponseRegion.append(Data([0xDE, 0xAD, 0xBE, 0xEF])) // trailing bytes are ignored
+
+let step3Response = ThreeUPack.makePack(region: step3ResponseRegion,
+                                        kind: ThreeUPack.step3ResponseKind)
+let step3Parsed = try! ThreeUPack.parseStep3Response(step3Response)
+expect(step3Parsed.rs == rs, "step3 rs parsed")
+expect(step3Parsed.rsSig == rsSig, "step3 rs.sig parsed")
+expect(step3Parsed.numbers == numbers, "step3 numbers parsed")
+expect(step3Parsed.crcMatches, "step3 CRC matches")
+expect(step3Parsed.rs.count == 64 && step3Parsed.rsSig.count == 21
+       && step3Parsed.numbers.count == numbers.count,
+       "step3 parsed lengths exact (trailing ignored)")
+
+var badCRCResponse = step3Response
+let badCRCIndex = badCRCResponse.startIndex + 6
+badCRCResponse[badCRCIndex] = badCRCResponse[badCRCIndex] ^ 0xFF
+let step3BadCRC = try! ThreeUPack.parseStep3Response(badCRCResponse)
+expect(!step3BadCRC.crcMatches, "step3 CRC mismatch reports crcMatches=false")
+expect(step3BadCRC.rs == rs && step3BadCRC.rsSig == rsSig && step3BadCRC.numbers == numbers,
+       "step3 CRC mismatch is non-fatal and payload still parses")
+
+let errorText = "设备认证失败"
+var errorStringRegion = le32(UInt32(errorText.utf8.count))
+errorStringRegion.append(Data(errorText.utf8))
+let errorStringPack = ThreeUPack.makePack(region: errorStringRegion, kind: ThreeUPack.step3ErrorKind)
+do {
+    _ = try ThreeUPack.parseStep3Response(errorStringPack)
+    failures += 1
+    print("FAIL - step3 0x64cf error string throws (did not throw)")
+} catch {
+    expect(error.localizedDescription.contains(errorText),
+           "step3 0x64cf error string is included in the thrown message")
+}
+
+let errorCodePack = ThreeUPack.makePack(region: Data([0x00, 0x33]),
+                                        kind: ThreeUPack.step3ErrorCodeKind)
+do {
+    _ = try ThreeUPack.parseStep3Response(errorCodePack)
+    failures += 1
+    print("FAIL - step3 0x64c9 error code throws (did not throw)")
+} catch {
+    expect(error.localizedDescription.contains("0x33"),
+           "step3 0x64c9 regional error code is included in the thrown message")
+}
+
+var rawErrorResponse = Data([0x91, 0x78, 0x46, 0x35, 0xC9, 0x07])
+rawErrorResponse.append(contentsOf: [UInt8](repeating: 0, count: 6))
+expectThrows("step3 raw error byte 0xc9 throws") {
+    _ = try ThreeUPack.parseStep3Response(rawErrorResponse)
+}
+expectThrows("step3 wrong kind throws") {
+    _ = try ThreeUPack.parseStep3Response(
+        ThreeUPack.makePack(region: step3ResponseRegion, kind: ThreeUPack.step3RequestKind))
+}
+expectThrows("step3 bad magic throws") {
+    var bad = step3Response
+    bad[bad.startIndex] = 0x00
+    _ = try ThreeUPack.parseStep3Response(bad)
+}
+expectThrows("step3 truncated pack throws") {
+    _ = try ThreeUPack.parseStep3Response(Data(step3Response.dropLast()))
+}
+let truncatedRegionPayload = le32(100) + Data([0x01, 0x02, 0x03])
+expectThrows("step3 truncated rs field throws") {
+    _ = try ThreeUPack.parseStep3Response(
+        ThreeUPack.makePack(region: truncatedRegionPayload, kind: ThreeUPack.step3ResponseKind))
 }
 
 // MARK: - ATC framing

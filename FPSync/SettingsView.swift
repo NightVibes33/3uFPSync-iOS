@@ -1,0 +1,434 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+struct SettingsView: View {
+    @ObservedObject var model: InstallViewModel
+    @AppStorage("peerIP") private var peerIP = "10.7.0.1"
+    @AppStorage("lockdownPort") private var lockdownPort = "62078"
+    @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
+    @State private var showPairingImporter = false
+    @State private var showClearConfirmation = false
+
+    var body: some View {
+        NavigationStack {
+            Form {
+                pairingSection
+                loopbackSection
+                connectionSection
+                logSection
+                aboutSection
+            }
+            .navigationTitle("设置")
+            .navigationBarTitleDisplayMode(.large)
+            .fileImporter(isPresented: $showPairingImporter,
+                          allowedContentTypes: [.propertyList, .data]) { result in
+                switch result {
+                case .success(let url):
+                    model.importPairing(from: url)
+                case .failure(let error):
+                    model.importError = "无法选择文件：\(error.localizedDescription)"
+                }
+            }
+            .alert("导入失败", isPresented: importErrorBinding) {
+                Button("好", role: .cancel) { model.importError = nil }
+            } message: {
+                Text(model.importError ?? "")
+            }
+            .confirmationDialog("清除配对记录？",
+                                isPresented: $showClearConfirmation,
+                                titleVisibility: .visible) {
+                Button("清除配对记录", role: .destructive) {
+                    model.wireless.reset()
+                    model.clearPairing()
+                }
+                Button("取消", role: .cancel) { }
+            } message: {
+                Text("清除后需要重新配对才能安装应用。")
+            }
+        }
+    }
+
+    // MARK: - Pairing
+
+    private var pairingSection: some View {
+        Section {
+            wirelessRow
+
+            Button {
+                showPairingImporter = true
+            } label: {
+                settingsRow(symbol: "doc.badge.key",
+                            tint: Theme.accent,
+                            title: "导入配对文件",
+                            subtitle: pairingImportSubtitle)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isInstalling)
+            .accessibilityHint("从“文件”App 选择远程配对或传统配对文件")
+
+            if model.hasPairing {
+                LabeledContent("配对类型") {
+                    Text(model.pairingKind?.rawValue ?? "已配对")
+                        .foregroundStyle(.primary)
+                }
+                LabeledContent("配对来源") {
+                    Text(model.pairingName ?? "配对记录")
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.trailing)
+                }
+                Button(role: .destructive) {
+                    showClearConfirmation = true
+                } label: {
+                    Label("清除配对记录", systemImage: "trash")
+                        .foregroundStyle(Theme.danger)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+                .disabled(model.isInstalling)
+            } else {
+                LabeledContent("当前配对") {
+                    Text("未配对")
+                        .foregroundStyle(.secondary)
+                }
+            }
+        } header: {
+            Text("配对")
+        } footer: {
+            Text("配对记录只保存在本机并排除在备份之外。无线配对仅支持 iOS 27 系统。")
+        }
+    }
+
+    @ViewBuilder
+    private var wirelessRow: some View {
+        if !WirelessPairing.isSupported {
+            settingsRow(symbol: "wifi.slash",
+                        tint: Color.secondary,
+                        title: "无线配对不可用",
+                        subtitle: WirelessPairing.unsupportedHint)
+        } else if model.wireless.isRunning {
+            VStack(alignment: .leading, spacing: 12) {
+                HStack(alignment: .top, spacing: 12) {
+                    ProgressView()
+                        .frame(width: 29, height: 29)
+                        .accessibilityHidden(true)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("正在等待设备连接")
+                            .font(.rowTitleMedium)
+                        Text("打开 设置 → 隐私与安全性 → 开发者模式，点「\(WirelessPairing.displayName)」配对；配对码也会显示在灵动岛。")
+                            .font(.rowCaption)
+                            .foregroundStyle(.secondary)
+                            .fixedSize(horizontal: false, vertical: true)
+                    }
+                }
+                if let pin = model.wireless.pin {
+                    HStack(alignment: .firstTextBaseline) {
+                        Text("配对码")
+                            .font(.rowCaption)
+                            .foregroundStyle(.secondary)
+                        Spacer(minLength: 8)
+                        Text(pin)
+                            .font(.pinCode)
+                            .contentTransition(.numericText())
+                    }
+                    .padding(.horizontal, 12)
+                    .padding(.vertical, 10)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: 12, style: .continuous))
+                    .accessibilityElement(children: .ignore)
+                    .accessibilityLabel("配对码 \(pin.map { String($0) }.joined(separator: " "))")
+                }
+                Button(role: .destructive) {
+                    model.wireless.cancel()
+                } label: {
+                    Label("取消配对", systemImage: "xmark.circle")
+                        .foregroundStyle(Theme.danger)
+                        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+                        .contentShape(Rectangle())
+                }
+            }
+            .padding(.vertical, 2)
+        } else {
+            Button {
+                model.wireless.start()
+            } label: {
+                settingsRow(symbol: "wifi",
+                            tint: Theme.accent,
+                            title: model.hasPairing ? "重新无线配对" : "开始无线配对",
+                            subtitle: wirelessSubtitle)
+            }
+            .buttonStyle(.plain)
+            .disabled(model.isInstalling)
+            .accessibilityHint("发布本机配对服务，然后在系统设置的开发者模式里确认配对")
+        }
+    }
+
+    private var wirelessSubtitle: String {
+        switch model.wireless.phase {
+        case .paired:
+            return "无线配对完成，配对记录已保存。"
+        case .failed(let message):
+            return "上次失败：\(message)。点按重试。"
+        case .idle, .advertising:
+            return "手机与本机配对，无需电脑或配对文件（iOS 27）。"
+        }
+    }
+
+    private var pairingImportSubtitle: String {
+        if model.hasPairing { return model.pairingDetail }
+        return "从“文件”App 选择远程配对或传统配对文件"
+    }
+
+    // MARK: - Loopback
+
+    private var loopbackSection: some View {
+        Section {
+            Toggle(isOn: model.loopback.enabledBinding) {
+                Label("内置回环", systemImage: "dot.radiowaves.left.and.right")
+                    .font(.rowTitle)
+            }
+            .tint(Theme.accent)
+            .disabled(!model.loopback.isAvailable || model.loopback.isBusy)
+            .accessibilityHint("开启后由 App 自带隧道把 10.7.0.1 反射到本机")
+
+            LabeledContent("说明") {
+                Text(loopbackSubtitle)
+                    .foregroundStyle(.secondary)
+                    .multilineTextAlignment(.trailing)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+
+            LabeledContent("状态") {
+                HStack(spacing: 6) {
+                    if model.loopback.isBusy {
+                        ProgressView()
+                            .controlSize(.mini)
+                            .accessibilityHidden(true)
+                    }
+                    Label(model.loopback.isAvailable ? model.loopback.statusTitle : "不可用",
+                          systemImage: model.loopback.isAvailable ? model.loopback.statusSymbol : "exclamationmark.circle")
+                        .font(.rowDetail)
+                        .foregroundStyle(model.loopback.uiTint)
+                }
+            }
+
+            if let error = model.loopback.lastError {
+                Label(error, systemImage: "exclamationmark.triangle.fill")
+                    .font(.rowCaption)
+                    .foregroundStyle(Theme.danger)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            Text("回环")
+        } footer: {
+            Text("内置回环需要安装包签名包含 Network Extension 权限（packet-tunnel-provider 与 allow-vpn）。如果当前签名没有这些权限，请关闭内置回环并改用 LocalDevVPN 等外部回环 App。")
+        }
+    }
+
+    private var loopbackSubtitle: String {
+        let lb = model.loopback
+        guard lb.isAvailable else {
+            return "此构建没有内置回环扩展，请使用 LocalDevVPN 等外部回环。"
+        }
+        if let error = lb.lastError { return error }
+        if lb.isConnected { return "已接管 10.7.0.1，无需再开外部回环 App。" }
+        if lb.isBusy { return "正在建立隧道，首次使用需要在系统弹窗里允许 VPN 配置。" }
+        return "开启后由 App 自带隧道接管 10.7.0.1，无需再开外部回环 App。"
+    }
+
+    // MARK: - Peer and ports
+
+    private var connectionSection: some View {
+        Section {
+            LabeledContent("对端地址") {
+                TextField("10.7.0.1", text: $peerIP)
+                    .keyboardType(.numbersAndPunctuation)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing)
+                    .font(.technical)
+            }
+            LabeledContent("lockdown 端口") {
+                TextField("62078", text: $lockdownPort)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.technical)
+            }
+            LabeledContent("远程配对端口") {
+                TextField("49152", text: $remotePairingPort)
+                    .keyboardType(.numberPad)
+                    .multilineTextAlignment(.trailing)
+                    .font(.technical)
+            }
+            if hasInvalidEndpoint {
+                Label(endpointWarning, systemImage: "exclamationmark.triangle.fill")
+                    .font(.rowCaption)
+                    .foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            Text("对端与端口")
+        } footer: {
+            Text("内置回环默认把 10.7.0.1 反射到本机；使用外部回环 App 时保持默认即可。修改后自动保存。")
+        }
+    }
+
+    private var hasInvalidEndpoint: Bool {
+        if !isValidIPv4Address(peerIP) { return true }
+        if UInt16(lockdownPort.trimmingCharacters(in: .whitespacesAndNewlines)) == nil { return true }
+        if UInt16(remotePairingPort.trimmingCharacters(in: .whitespacesAndNewlines)) == nil { return true }
+        return false
+    }
+
+    private var endpointWarning: String {
+        if !isValidIPv4Address(peerIP) {
+            return "对端地址不是有效的 IPv4 地址，安装将无法开始。"
+        }
+        return "端口需为 1–65535 的数字，无效时安装会使用默认端口。"
+    }
+
+    // MARK: - Log and About
+
+    private var logSection: some View {
+        Section {
+            NavigationLink {
+                LogView(model: model)
+            } label: {
+                settingsRow(symbol: "text.page",
+                            tint: Theme.accent,
+                            title: "安装日志",
+                            subtitle: logSubtitle)
+            }
+        } header: {
+            Text("日志")
+        } footer: {
+            Text("可查看完整日志、复制全文或导出 txt；导出内容包含 App 版本、系统版本、设备型号、配对方式与隧道配置。")
+        }
+    }
+
+    private var logSubtitle: String {
+        model.logLines.isEmpty ? "暂无日志" : "\(model.logLines.count) 行 · 查看、复制或导出 txt"
+    }
+
+    private var aboutSection: some View {
+        Section {
+            LabeledContent("应用") {
+                Text(model.appDisplayName)
+                    .foregroundStyle(.primary)
+            }
+            LabeledContent("版本") {
+                Text(model.appVersionText)
+                    .font(.technical)
+                    .foregroundStyle(.secondary)
+            }
+            LabeledContent("系统要求") {
+                Text("iOS 17 或更高版本")
+                    .foregroundStyle(.secondary)
+            }
+        } header: {
+            Text("关于")
+        } footer: {
+            Text("3uFPSync-iOS 是设备端应用安装器，配对记录与安装日志只保存在本机。")
+        }
+    }
+
+    // MARK: - Helpers
+
+    private func settingsRow(symbol: String, tint: Color, title: String, subtitle: String) -> some View {
+        HStack(alignment: .center, spacing: 12) {
+            IconTile(symbol: symbol, tint: tint, side: 29)
+            VStack(alignment: .leading, spacing: 2) {
+                Text(title)
+                    .font(.rowTitle)
+                    .foregroundStyle(.primary)
+                Text(subtitle)
+                    .font(.rowCaption)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            Spacer(minLength: 0)
+        }
+        .frame(maxWidth: .infinity, minHeight: 44, alignment: .leading)
+        .contentShape(Rectangle())
+        .accessibilityElement(children: .combine)
+    }
+
+    private var importErrorBinding: Binding<Bool> {
+        Binding(get: { model.importError != nil },
+                set: { if !$0 { model.importError = nil } })
+    }
+}
+
+// MARK: - Log detail
+
+struct LogView: View {
+    @ObservedObject var model: InstallViewModel
+    @State private var exportURL: URL?
+    @State private var copiedCount = 0
+    @State private var showCopiedTip = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    var body: some View {
+        Group {
+            if model.logLines.isEmpty {
+                ContentUnavailableView("暂无日志",
+                                       systemImage: "text.page",
+                                       description: Text("开始一次安装后，这里会显示完整过程。"))
+            } else {
+                ScrollViewReader { proxy in
+                    ScrollView {
+                        Text(model.logText)
+                            .font(.logLine)
+                            .foregroundStyle(.primary)
+                            .textSelection(.enabled)
+                            .frame(maxWidth: .infinity, alignment: .leading)
+                            .padding(16)
+                            .id("log-end")
+                    }
+                    .onChange(of: model.logLines.count) { _, _ in
+                        if reduceMotion {
+                            proxy.scrollTo("log-end", anchor: .bottom)
+                        } else {
+                            withAnimation(.smooth(duration: 0.2)) {
+                                proxy.scrollTo("log-end", anchor: .bottom)
+                            }
+                        }
+                    }
+                }
+            }
+        }
+        .background(InstallerBackground())
+        .navigationTitle("安装日志")
+        .navigationBarTitleDisplayMode(.inline)
+        .toolbar {
+            ToolbarItemGroup(placement: .topBarTrailing) {
+                Button {
+                    model.copyLog()
+                    copiedCount += 1
+                    showCopiedTip = true
+                    Task { @MainActor in
+                        try? await Task.sleep(nanoseconds: 1_500_000_000)
+                        showCopiedTip = false
+                    }
+                } label: {
+                    Label(showCopiedTip ? "已复制" : "复制",
+                          systemImage: showCopiedTip ? "checkmark" : "doc.on.doc")
+                }
+                .disabled(model.logLines.isEmpty)
+                .accessibilityLabel(showCopiedTip ? "已复制日志" : "复制日志")
+
+                if let exportURL {
+                    ShareLink(item: exportURL) {
+                        Label("导出", systemImage: "square.and.arrow.up")
+                    }
+                    .disabled(model.logLines.isEmpty)
+                    .accessibilityLabel("导出日志")
+                }
+            }
+        }
+        .onAppear { exportURL = model.exportLogFileURL() }
+        .onChange(of: model.logLines.count) { _, _ in
+            exportURL = model.exportLogFileURL()
+        }
+        .sensoryFeedback(.selection, trigger: copiedCount)
+    }
+}

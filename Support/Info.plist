@@ -27,7 +27,7 @@
 		<string>_remotepairing-pairable-host._tcp</string>
 	</array>
 	<key>NSLocalNetworkUsageDescription</key>
-	<string>无线配对时发布本机配对服务，并通过内置回环或隧道连接本机的 lockdown 与 ATC 服务，验证 ATC 是否可达。</string>
+	<string>用于无线配对、连接本机设备服务，并完成应用授权同步与安装。</string>
 	<key>NSSupportsLiveActivities</key>
 	<true/>
 	<key>UIApplicationSceneManifest</key>

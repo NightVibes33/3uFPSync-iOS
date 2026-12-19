@@ -24,6 +24,8 @@ targets:
     sources:
       - path: FPSync
       - path: Shared
+      - path: Resources
+        buildPhase: resources
     dependencies:
       - framework: Vendor/IDevice.xcframework
         embed: false

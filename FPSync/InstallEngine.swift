@@ -1,0 +1,84 @@
+import Foundation
+
+/// One installation job started from the UI.
+enum InstallSource: Equatable {
+    case localDevVPN
+    case ipaFile(URL)
+
+    var displayName: String {
+        switch self {
+        case .localDevVPN: return "LocalDevVPN"
+        case .ipaFile(let url): return url.deletingPathExtension().lastPathComponent
+        }
+    }
+}
+
+/// Linear stages shown by the installer UI.
+enum InstallStage: Int, CaseIterable, Identifiable {
+    case prepare
+    case authorize
+    case repackage
+    case upload
+    case install
+    case finished
+
+    var id: Int { rawValue }
+
+    var title: String {
+        switch self {
+        case .prepare: return "连接设备"
+        case .authorize: return "授权同步"
+        case .repackage: return "处理 IPA"
+        case .upload: return "上传安装包"
+        case .install: return "安装应用"
+        case .finished: return "完成"
+        }
+    }
+
+    var symbol: String {
+        switch self {
+        case .prepare: return "cable.connector"
+        case .authorize: return "checkmark.shield"
+        case .repackage: return "shippingbox"
+        case .upload: return "arrow.up.circle"
+        case .install: return "arrow.down.app"
+        case .finished: return "checkmark.seal.fill"
+        }
+    }
+}
+
+struct InstallReport {
+    let appName: String
+    let bundleIdentifier: String?
+    let installed: Bool
+    let message: String
+}
+
+enum InstallEvent {
+    case stage(InstallStage, String)
+    case progress(Double)
+    case log(String)
+    case finished(InstallReport)
+}
+
+enum InstallEngine {
+    struct Configuration {
+        let pairingData: Data
+        let pairingKind: PairingKind
+        let peerIP: String
+        let lockdownPort: UInt16
+        let remotePairingPort: UInt16
+    }
+
+    /// Name of the IPA bundled with the app (added as a bundle resource).
+    static let bundledLocalDevVPNResource = "LocalDevVPN_1.3.0.c1f2"
+
+    /// Runs the whole flow synchronously on the caller's background queue.
+    /// Called by `InstallViewModel`; implemented in InstallEngine+Flow.swift.
+    static func run(configuration: Configuration, source: InstallSource,
+                    cancelToken: CancelToken,
+                    onEvent: @escaping (InstallEvent) -> Void) {
+        flowRun(configuration: configuration, source: source,
+                cancelToken: cancelToken, onEvent: onEvent)
+    }
+}
