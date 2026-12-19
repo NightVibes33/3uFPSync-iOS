@@ -1,6 +1,6 @@
 # FPSync 探针版
 
-3uFPSync 手机端移植的探针 App。当前版本 0.1.0(1)，Bundle ID `com.sociart.fpsync`，最低 iOS 17.0。
+3uFPSync 手机端移植的探针 App。当前版本 1.0.0(1)，Bundle ID `com.sociart.fpsync`，最低 iOS 17.0。
 
 ## 这一版只验一件事
 
