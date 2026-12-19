@@ -11,10 +11,6 @@
 5. **安装 App Store 下架的任意加密 IPA**：从文件 App 选择 `.ipa`（必须是由 3u/c1f2 凭证加密、包含 `SC_Info/*.sinf` 的 App Store 加密包）：自动解析并重写所有 `SC_Info/*.sinf`（selector 改为 `e3cfae50`/`00000002`，buyer 改为 `Anonymous`，priv 解密校验后用 c1f2 重加密），其他条目原样复制，然后上传并通过 InstallationProxy 安装。**未加密或已解密的 IPA 会被拒绝，不提供安装服务。**
 6. **日志**：安装日志支持查看、复制与导出 txt，带版本/系统/配对方式/隧道/回环头信息。
 
-## 界面
-
-Apple 原生 SwiftUI：底部「安装 / 设置」两个标签页；安装页提供设备与回环状态、内置 LocalDevVPN 安装、IPA 文件选择与六阶段安装进度（连接设备 → 授权同步 → 处理 IPA → 上传安装包 → 安装应用 → 完成）；设置页集中管理配对（无线配对 PIN / 导入配对文件 / 清除）、内置回环、对端与端口、安装日志与关于信息。支持深色模式、动态字体、VoiceOver、Reduce Motion 与 iOS 26 Liquid Glass 按钮样式。
-
 ## 使用
 
 1. 打开 3uFPSync-iOS，在「设置」里完成配对（iOS 27 推荐无线配对）。
