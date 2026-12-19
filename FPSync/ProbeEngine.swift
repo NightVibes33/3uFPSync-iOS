@@ -6,7 +6,8 @@ import IDevice
 //
 // Scope is deliberately narrow and non-destructive: import a pairing file,
 // reach this device's own lockdown/RSD services through a loopback tunnel
-// app (LocalDevVPN or similar, peer 10.7.0.1 by default), ask lockdown to
+// app (LocalDevVPN, StikDebug, or any local loopback scheme; peer
+// 10.7.0.1:62078 by default, configurable), ask lockdown to
 // start com.apple.atc, connect to the returned port, and report every step.
 // It never sends RequestingSync, never talks to any third-party server,
 // never writes files on the device, and never installs anything.
@@ -36,7 +37,7 @@ enum StepID: String, CaseIterable {
     var hint: String {
         switch self {
         case .pairing: return "远程配对或传统配对文件都可以"
-        case .tunnel: return "先打开 LocalDevVPN 等隧道 App 并连上"
+        case .tunnel: return "先打开回环隧道（LocalDevVPN、StikDebug 等同类）并连上"
         case .lockdown: return "经隧道问本机 lockdown 要系统版本"
         case .atcStart: return "向 lockdown 请求 com.apple.atc"
         case .atcConnect: return "连上 ATC 返回的端口"
@@ -72,11 +73,12 @@ enum ProbeEngine {
     /// Runs the whole probe synchronously on the caller's (background) queue.
     /// `emit` is called for every step transition and log line.
     static func run(pairingData: Data, kind: PairingKind, peerIP: String,
+                    lockdownPort: UInt16 = 62078, remotePairingPort: UInt16 = 49152,
                     emit: @escaping (ProbeEvent) -> Void,
                     log: @escaping (String) -> Void) {
         idevice_set_global_timeout(15)
         emit(ProbeEvent(step: .pairing, state: .passed("\(kind.rawValue)文件，\(pairingData.count) 字节")))
-        log("pairing kind=\(kind) bytes=\(pairingData.count) peer=\(peerIP)")
+        log("pairing kind=\(kind) bytes=\(pairingData.count) peer=\(peerIP) lockdownPort=\(lockdownPort) remotePairingPort=\(remotePairingPort)")
 
         // Tunnel interface presence is informational: the real proof is the
         // lockdown/RSD conversation below.
@@ -86,15 +88,15 @@ enum ProbeEngine {
 
         switch kind {
         case .rppairing:
-            runRemotePairing(pairingData: pairingData, peerIP: peerIP, ifaceUp: ifaceUp, emit: emit, log: log)
+            runRemotePairing(pairingData: pairingData, peerIP: peerIP, remotePairingPort: remotePairingPort, ifaceUp: ifaceUp, emit: emit, log: log)
         case .lockdown:
-            runLockdown(pairingData: pairingData, peerIP: peerIP, ifaceUp: ifaceUp, emit: emit, log: log)
+            runLockdown(pairingData: pairingData, peerIP: peerIP, lockdownPort: lockdownPort, ifaceUp: ifaceUp, emit: emit, log: log)
         }
     }
 
     // MARK: - Remote pairing (iOS 17+ wireless pairing file, RSD tunnel)
 
-    private static func runRemotePairing(pairingData: Data, peerIP: String, ifaceUp: Bool,
+    private static func runRemotePairing(pairingData: Data, peerIP: String, remotePairingPort: UInt16, ifaceUp: Bool,
                                          emit: @escaping (ProbeEvent) -> Void,
                                          log: @escaping (String) -> Void) {
         var pairingFile: OpaquePointer? = nil
@@ -115,9 +117,9 @@ enum ProbeEngine {
         var adapter: OpaquePointer? = nil
         var handshake: OpaquePointer? = nil
         emit(ProbeEvent(step: .lockdown, state: .running))
-        log("tunnel_create_rppairing \(peerIP):49152")
+        log("tunnel_create_rppairing \(peerIP):\(remotePairingPort)")
         var tunnelErr: UnsafeMutablePointer<IdeviceFfiError>? = nil
-        withSockaddr(ip: peerIP, port: 49152) { ptr, len in
+        withSockaddr(ip: peerIP, port: remotePairingPort) { ptr, len in
             tunnelErr = "FPSync".withCString { host in
                 tunnel_create_rppairing(ptr, len, host, pairingFile, nil, nil, &adapter, &handshake)
             }
@@ -203,7 +205,7 @@ enum ProbeEngine {
 
     // MARK: - Traditional lockdown pairing file (TCP provider)
 
-    private static func runLockdown(pairingData: Data, peerIP: String, ifaceUp: Bool,
+    private static func runLockdown(pairingData: Data, peerIP: String, lockdownPort: UInt16, ifaceUp: Bool,
                                     emit: @escaping (ProbeEvent) -> Void,
                                     log: @escaping (String) -> Void) {
         var pairingFile: OpaquePointer? = nil
@@ -222,7 +224,7 @@ enum ProbeEngine {
 
         var provider: OpaquePointer? = nil
         var providerErr: UnsafeMutablePointer<IdeviceFfiError>? = nil
-        withSockaddr(ip: peerIP, port: 62078) { ptr, _ in
+        withSockaddr(ip: peerIP, port: lockdownPort) { ptr, _ in
             providerErr = idevice_tcp_provider_new(ptr, pairingFile, "FPSync", &provider)
         }
         if let providerErr {
@@ -238,7 +240,7 @@ enum ProbeEngine {
         defer { idevice_provider_free(provider) }
 
         emit(ProbeEvent(step: .lockdown, state: .running))
-        log("lockdownd_connect \(peerIP):62078")
+        log("lockdownd_connect \(peerIP):\(lockdownPort)")
         var client: OpaquePointer? = nil
         if let err = lockdownd_connect(provider, &client) {
             emit(ProbeEvent(step: .tunnel, state: .failed(ifaceUp ? "隧道接口在，但 lockdown 没应答" : "没检测到隧道接口 10.7.1.1")))
@@ -250,7 +252,7 @@ enum ProbeEngine {
             return
         }
         defer { lockdownd_client_free(client) }
-        emit(ProbeEvent(step: .tunnel, state: .passed("隧道对端 \(peerIP):62078 已应答")))
+        emit(ProbeEvent(step: .tunnel, state: .passed("隧道对端 \(peerIP):\(lockdownPort) 已应答")))
 
         let version = lockdownString(client: client, key: "ProductVersion", log: log)
 

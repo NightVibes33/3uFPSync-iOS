@@ -59,13 +59,14 @@ final class ProbeModel: ObservableObject {
         }
     }
 
-    func run(peerIP: String) {
+    func run(peerIP: String, lockdownPort: UInt16, remotePairingPort: UInt16) {
         guard let pairingData, let pairingKind, !isRunning else { return }
         isRunning = true
         steps = [.pairing: steps[.pairing] ?? .pending]
-        appendLog("=== probe start peer=\(peerIP) ===")
+        appendLog("=== probe start peer=\(peerIP):\(lockdownPort) remotePairingPort=\(remotePairingPort) ===")
         DispatchQueue.global(qos: .userInitiated).async {
             ProbeEngine.run(pairingData: pairingData, kind: pairingKind, peerIP: peerIP,
+                            lockdownPort: lockdownPort, remotePairingPort: remotePairingPort,
                             emit: { event in
                                 Task { @MainActor in self.steps[event.step] = event.state }
                             },
@@ -90,6 +91,8 @@ final class ProbeModel: ObservableObject {
 struct ContentView: View {
     @StateObject private var model = ProbeModel()
     @AppStorage("peerIP") private var peerIP = "10.7.0.1"
+    @AppStorage("lockdownPort") private var lockdownPort = "62078"
+    @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
     @State private var showImporter = false
     @State private var showLog = false
     @Environment(\.accessibilityReduceMotion) private var reduceMotion
@@ -182,7 +185,9 @@ struct ContentView: View {
             .padding(.vertical, 6)
             .contentShape(Rectangle())
         Button {
-            model.run(peerIP: peerIP.trimmingCharacters(in: .whitespaces))
+            model.run(peerIP: peerIP.trimmingCharacters(in: .whitespaces),
+                      lockdownPort: UInt16(lockdownPort) ?? 62078,
+                      remotePairingPort: UInt16(remotePairingPort) ?? 49152)
         } label: { label }
             .buttonStyle(PressableStyle())
             .disabled(model.pairingKind == nil || model.isRunning)
@@ -308,9 +313,9 @@ struct ContentView: View {
                         .foregroundStyle(Theme.accent)
                         .frame(width: 32)
                     VStack(alignment: .leading, spacing: 2) {
-                        Text("隧道对端地址")
+                        Text("回环隧道对端")
                             .font(.body.weight(.medium))
-                        Text("LocalDevVPN 默认对端 10.7.0.1，本机 10.7.1.1")
+                        Text("LocalDevVPN、StikDebug 等同类回环方案都可以，只认地址端口通不通")
                             .font(.subheadline)
                             .foregroundStyle(.secondary)
                     }
@@ -326,8 +331,32 @@ struct ContentView: View {
                     .background(Color(.tertiarySystemGroupedBackground),
                                 in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
                     .wholeFrameTappable()
+                HStack(spacing: 12) {
+                    portField(title: "lockdown 端口", text: $lockdownPort)
+                    portField(title: "远程配对端口", text: $remotePairingPort)
+                }
+                Text("默认对端 10.7.0.1、lockdown 端口 62078、远程配对端口 49152，改完会自动保存")
+                    .font(.footnote)
+                    .foregroundStyle(.secondary)
             }
         }
+    }
+
+    private func portField(title: String, text: Binding<String>) -> some View {
+        VStack(alignment: .leading, spacing: 6) {
+            Text(title)
+                .font(.subheadline)
+                .foregroundStyle(.secondary)
+            TextField("62078", text: text)
+                .keyboardType(.numberPad)
+                .autocorrectionDisabled()
+                .font(.body.monospaced())
+                .padding(12)
+                .background(Color(.tertiarySystemGroupedBackground),
+                            in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+                .wholeFrameTappable()
+        }
+        .frame(maxWidth: .infinity, alignment: .leading)
     }
 
     private var logCard: some View {
