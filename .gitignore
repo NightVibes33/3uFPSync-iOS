@@ -1,0 +1,5 @@
+build/
+Payload/
+*.ipa
+.DS_Store
+FPSync.xcodeproj/

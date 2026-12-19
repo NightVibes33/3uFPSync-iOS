@@ -1,0 +1,387 @@
+import SwiftUI
+import UniformTypeIdentifiers
+
+@MainActor
+final class ProbeModel: ObservableObject {
+    @Published var steps: [StepID: StepState] = [:]
+    @Published var logLines: [String] = []
+    @Published var isRunning = false
+    @Published var pairingName: String?
+    @Published var pairingKind: PairingKind?
+    @Published var importError: String?
+
+    private var pairingData: Data?
+    private let pairingURL = FileManager.default
+        .urls(for: .documentDirectory, in: .userDomainMask)[0]
+        .appendingPathComponent("pairing.plist")
+
+    init() {
+        if let data = try? Data(contentsOf: pairingURL),
+           let kind = ProbeEngine.detectKind(data: data) {
+            pairingData = data
+            pairingKind = kind
+            pairingName = "已保存的配对文件"
+            steps[.pairing] = .passed("\(kind.rawValue)文件，\(data.count) 字节")
+        }
+    }
+
+    var verdict: (title: String, detail: String, symbol: String, color: Color) {
+        if isRunning {
+            return ("正在检测", "经回环隧道逐项验证 ATC 是否可达", "arrow.triangle.2.circlepath", Theme.accent)
+        }
+        if case .passed = steps[.atcConnect] {
+            return ("ATC 走回环通了", "已连上本机 ATC 端口，下一步可以做完整同步", "checkmark.seal.fill", Theme.accent)
+        }
+        if steps.values.contains(where: { if case .failed = $0 { return true }; return false }) {
+            return ("还没通", "看下面哪一步停住，日志里有确切原因", "exclamationmark.triangle.fill", Theme.amber)
+        }
+        return ("探针版", "只验 ATC 走回环隧道通不通，不做同步、不装 App", "key.fill", Theme.accent)
+    }
+
+    func importPairing(from url: URL) {
+        let scoped = url.startAccessingSecurityScopedResource()
+        defer { if scoped { url.stopAccessingSecurityScopedResource() } }
+        do {
+            let data = try Data(contentsOf: url)
+            guard let kind = ProbeEngine.detectKind(data: data) else {
+                importError = "这个文件不是配对文件（远程配对和传统配对的字段都没有）"
+                return
+            }
+            try data.write(to: pairingURL, options: .atomic)
+            pairingData = data
+            pairingKind = kind
+            pairingName = url.lastPathComponent
+            importError = nil
+            steps = [.pairing: .passed("\(kind.rawValue)文件，\(data.count) 字节")]
+            appendLog("imported pairing file \(url.lastPathComponent) kind=\(kind) bytes=\(data.count)")
+        } catch {
+            importError = "读取失败：\(error.localizedDescription)"
+        }
+    }
+
+    func run(peerIP: String) {
+        guard let pairingData, let pairingKind, !isRunning else { return }
+        isRunning = true
+        steps = [.pairing: steps[.pairing] ?? .pending]
+        appendLog("=== probe start peer=\(peerIP) ===")
+        DispatchQueue.global(qos: .userInitiated).async {
+            ProbeEngine.run(pairingData: pairingData, kind: pairingKind, peerIP: peerIP,
+                            emit: { event in
+                                Task { @MainActor in self.steps[event.step] = event.state }
+                            },
+                            log: { line in
+                                Task { @MainActor in self.appendLog(line) }
+                            })
+            Task { @MainActor in
+                self.isRunning = false
+                self.appendLog("=== probe finished ===")
+            }
+        }
+    }
+
+    func appendLog(_ line: String) {
+        let stamp = DateFormatter.localizedString(from: Date(), dateStyle: .none, timeStyle: .medium)
+        logLines.append("[\(stamp)] \(line)")
+    }
+
+    var logText: String { logLines.joined(separator: "\n") }
+}
+
+struct ContentView: View {
+    @StateObject private var model = ProbeModel()
+    @AppStorage("peerIP") private var peerIP = "10.7.0.1"
+    @State private var showImporter = false
+    @State private var showLog = false
+    @Environment(\.accessibilityReduceMotion) private var reduceMotion
+
+    private var versionText: String {
+        let version = Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "0.1.0"
+        let build = Bundle.main.object(forInfoDictionaryKey: "CFBundleVersion") as? String ?? "1"
+        return "\(version)(\(build))"
+    }
+
+    var body: some View {
+        NavigationStack {
+            ScrollView {
+                VStack(spacing: 16) {
+                    hero
+                    stepsCard
+                    pairingCard
+                    tunnelCard
+                    logCard
+                    Text("FPSync 探针版 \(versionText) · 只验 ATC，不做同步")
+                        .font(.footnote)
+                        .foregroundStyle(.secondary)
+                        .frame(maxWidth: .infinity, alignment: .center)
+                        .padding(.top, 4)
+                }
+                .padding(16)
+            }
+            .background(Color(.systemGroupedBackground))
+            .navigationTitle("FPSync 探针")
+            .fileImporter(isPresented: $showImporter, allowedContentTypes: [.data, .item]) { result in
+                if case .success(let url) = result { model.importPairing(from: url) }
+            }
+            .sheet(isPresented: $showLog) { logSheet }
+            .alert("导入失败", isPresented: Binding(
+                get: { model.importError != nil },
+                set: { if !$0 { model.importError = nil } }
+            )) {
+                Button("好", role: .cancel) { model.importError = nil }
+                    .buttonStyle(PressableStyle())
+            } message: {
+                Text(model.importError ?? "")
+            }
+        }
+    }
+
+    // MARK: - Hero (the one rich moment: status ring + key)
+
+    private var hero: some View {
+        let verdict = model.verdict
+        return Card {
+            VStack(spacing: 14) {
+                ZStack {
+                    Circle()
+                        .trim(from: 0.08, to: 0.62)
+                        .stroke(Theme.amber, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Circle()
+                        .trim(from: 0.58, to: 1.08)
+                        .stroke(Theme.accent, style: StrokeStyle(lineWidth: 10, lineCap: .round))
+                        .rotationEffect(.degrees(-90))
+                    Image(systemName: verdict.symbol)
+                        .font(.system(size: 44, weight: .semibold))
+                        .foregroundStyle(verdict.color)
+                        .contentTransition(.symbolEffect(.replace))
+                }
+                .frame(width: 128, height: 128)
+                .padding(.top, 8)
+
+                VStack(spacing: 4) {
+                    Text(verdict.title)
+                        .font(.title2.weight(.semibold))
+                    Text(verdict.detail)
+                        .font(.subheadline)
+                        .foregroundStyle(.secondary)
+                        .multilineTextAlignment(.center)
+                }
+
+                primaryButton
+            }
+            .frame(maxWidth: .infinity)
+        }
+    }
+
+    @ViewBuilder
+    private var primaryButton: some View {
+        let label = Label(model.isRunning ? "检测中" : "开始检测",
+                          systemImage: model.isRunning ? "hourglass" : "play.fill")
+            .font(.headline)
+            .frame(maxWidth: .infinity)
+            .padding(.vertical, 6)
+            .contentShape(Rectangle())
+        Button {
+            model.run(peerIP: peerIP.trimmingCharacters(in: .whitespaces))
+        } label: { label }
+            .buttonStyle(PressableStyle())
+            .disabled(model.pairingKind == nil || model.isRunning)
+            .opacity(model.pairingKind == nil ? 0.45 : 1)
+            .background(primaryBackground)
+            .foregroundStyle(.white)
+            .clipShape(RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+            .animation(reduceMotion ? nil : .spring(duration: 0.4, bounce: 0), value: model.isRunning)
+    }
+
+    @ViewBuilder
+    private var primaryBackground: some View {
+        if #available(iOS 26.0, *) {
+            Color.clear.glassEffect(.regular.tint(Theme.accent).interactive(),
+                                    in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+        } else {
+            Theme.accent
+        }
+    }
+
+    // MARK: - Steps (signature: connected dot line)
+
+    private var stepsCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 0) {
+                Text("检测步骤")
+                    .font(.headline)
+                    .padding(.bottom, 12)
+                ForEach(Array(StepID.allCases.enumerated()), id: \.element) { index, step in
+                    stepRow(step, isLast: index == StepID.allCases.count - 1)
+                }
+            }
+        }
+    }
+
+    private func stepRow(_ step: StepID, isLast: Bool) -> some View {
+        let state = model.steps[step] ?? .pending
+        return HStack(alignment: .top, spacing: 12) {
+            VStack(spacing: 0) {
+                stepIcon(state)
+                    .frame(width: 28, height: 28)
+                if !isLast {
+                    Rectangle()
+                        .fill(Color.secondary.opacity(0.25))
+                        .frame(width: 2)
+                        .frame(maxHeight: .infinity)
+                }
+            }
+            VStack(alignment: .leading, spacing: 2) {
+                Text(step.title)
+                    .font(.body.weight(.medium))
+                Text(stepDetail(step, state))
+                    .font(.subheadline)
+                    .foregroundStyle(.secondary)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+            .padding(.bottom, isLast ? 0 : 16)
+            Spacer(minLength: 0)
+        }
+        .wholeFrameTappable()
+    }
+
+    private func stepDetail(_ step: StepID, _ state: StepState) -> String {
+        switch state {
+        case .pending: return step.hint
+        case .running: return "进行中"
+        case .passed(let detail), .failed(let detail), .skipped(let detail): return detail
+        }
+    }
+
+    @ViewBuilder
+    private func stepIcon(_ state: StepState) -> some View {
+        switch state {
+        case .pending:
+            Image(systemName: "circle").foregroundStyle(.secondary)
+        case .running:
+            ProgressView()
+        case .passed:
+            Image(systemName: "checkmark.circle.fill").foregroundStyle(Theme.accent)
+        case .failed:
+            Image(systemName: "xmark.circle.fill").foregroundStyle(.red)
+        case .skipped:
+            Image(systemName: "minus.circle.fill").foregroundStyle(Theme.amber)
+        }
+    }
+
+    // MARK: - Pairing / tunnel / log rows (whole frame tappable)
+
+    private var pairingCard: some View {
+        Card {
+            Button { showImporter = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "doc.badge.key.fill")
+                        .font(.title3)
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(model.pairingName ?? "导入配对文件")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text(model.pairingKind.map { "\($0.rawValue)文件，点按可更换" }
+                             ?? "从文件 App 选择配对文件")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .wholeFrameTappable()
+            }
+            .buttonStyle(PressableStyle())
+        }
+    }
+
+    private var tunnelCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 10) {
+                HStack(spacing: 12) {
+                    Image(systemName: "network")
+                        .font(.title3)
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("隧道对端地址")
+                            .font(.body.weight(.medium))
+                        Text("LocalDevVPN 默认对端 10.7.0.1，本机 10.7.1.1")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                }
+                .wholeFrameTappable()
+                TextField("10.7.0.1", text: $peerIP)
+                    .keyboardType(.numbersAndPunctuation)
+                    .autocorrectionDisabled()
+                    .textInputAutocapitalization(.never)
+                    .font(.body.monospaced())
+                    .padding(12)
+                    .background(Color(.tertiarySystemGroupedBackground),
+                                in: RoundedRectangle(cornerRadius: Theme.rowRadius, style: .continuous))
+                    .wholeFrameTappable()
+            }
+        }
+    }
+
+    private var logCard: some View {
+        Card {
+            Button { showLog = true } label: {
+                HStack(spacing: 12) {
+                    Image(systemName: "text.page.fill")
+                        .font(.title3)
+                        .foregroundStyle(Theme.accent)
+                        .frame(width: 32)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text("检测日志")
+                            .font(.body.weight(.medium))
+                            .foregroundStyle(.primary)
+                        Text(model.logLines.isEmpty ? "还没有日志" : "\(model.logLines.count) 行，点按查看和分享")
+                            .font(.subheadline)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer()
+                    Image(systemName: "chevron.right")
+                        .font(.footnote.weight(.semibold))
+                        .foregroundStyle(.tertiary)
+                }
+                .wholeFrameTappable()
+            }
+            .buttonStyle(PressableStyle())
+        }
+    }
+
+    private var logSheet: some View {
+        NavigationStack {
+            ScrollView {
+                Text(model.logText.isEmpty ? "还没有日志" : model.logText)
+                    .font(.footnote.monospaced())
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .textSelection(.enabled)
+                    .padding(16)
+            }
+            .navigationTitle("检测日志")
+            .navigationBarTitleDisplayMode(.inline)
+            .toolbar {
+                ToolbarItem(placement: .topBarLeading) {
+                    Button("完成") { showLog = false }
+                        .buttonStyle(PressableStyle())
+                }
+                ToolbarItem(placement: .topBarTrailing) {
+                    ShareLink(item: model.logText) {
+                        Image(systemName: "square.and.arrow.up")
+                    }
+                    .buttonStyle(PressableStyle())
+                    .disabled(model.logLines.isEmpty)
+                }
+            }
+        }
+        .presentationDetents([.medium, .large])
+    }
+}

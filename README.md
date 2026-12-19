@@ -1,0 +1,44 @@
+# FPSync 探针版
+
+3uFPSync 手机端移植的探针 App。当前版本 0.1.0(1)，Bundle ID `com.sociart.fpsync`，最低 iOS 17.0。
+
+## 这一版只验一件事
+
+ATC（`com.apple.atc`）能不能经回环隧道在本机连通。这是把电脑端 FairPlay 同步流程搬到手机上的关键前提，之前没人验证过。
+
+探针会逐项报告：
+
+1. 导入配对文件（远程配对或传统配对都可以）
+2. 回环隧道（LocalDevVPN 等隧道 App，对端默认 10.7.0.1）
+3. 配对校验（经隧道问本机 lockdown 要系统版本）
+4. 启动 ATC 服务（向 lockdown 请求 `com.apple.atc`，报告端口和 SSL 标志）
+5. 连接 ATC 端口
+6. 读取启动消息（能读的路径会读；底层库没暴露原始流读取的路径会明说）
+
+## 这一版不做的事
+
+- 不发送 `RequestingSync`，不触发任何真实同步
+- 不连接 3u 服务器，不做 FairPlay 同步
+- 不写设备上的任何文件，不安装任何 App
+- 不打包 LocalDevVPN 或其他 App 的 IPA
+
+## 用法
+
+1. 打开 LocalDevVPN（或同类隧道 App），确认隧道已连上（本机 10.7.1.1、对端 10.7.0.1）
+2. 打开 FPSync 探针，导入配对文件
+3. 点「开始检测」，看六步各自的结果
+4. 需要排查时，在「检测日志」里查看和分享完整日志
+
+## 构建
+
+GitHub Actions 工作流只构建未签名 IPA 并上传为 artifact，不发布发行版。Xcode 工程由 XcodeGen 从 `project.yml` 生成。
+
+底层 lockdown/RSD 通信使用 [jkcoxson/idevice](https://github.com/jkcoxson/idevice) 的 FFI（MIT），以 `Vendor/IDevice.xcframework` 形式随仓库提供。
+
+## 致谢
+
+协议研究来自 [khanhduytran0/3uFPSync](https://github.com/khanhduytran0/3uFPSync)（MIT）：它在电脑端复用了 3uTools 的设备注册与 AirFair 同步服务。本仓库是独立实现的手机端探针，不包含上游代码。
+
+## 许可
+
+MIT。见 [LICENSE](LICENSE)。
