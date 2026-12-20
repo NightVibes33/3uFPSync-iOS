@@ -1,0 +1,1 @@
+Trigger unsigned Xcode 27 IPA build. Entitlements remain in Support/ for later re-signing.
