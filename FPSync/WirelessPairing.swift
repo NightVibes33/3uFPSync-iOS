@@ -4,6 +4,7 @@ import Foundation
 import IDevice
 import SwiftUI
 import UIKit
+import UserNotifications
 
 /// On-device wireless self-pairing (iOS 27 RemotePairing).
 ///
@@ -109,6 +110,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         cancelFlag.set(false)
         beginBackgroundTask()
         startActivity()
+        preparePairingNotifications()
         log?("wireless pair: advertising as \(Self.displayName), waiting for the device")
 
         // Blocking socket + FFI work stays off the cooperative pool.
@@ -128,7 +130,8 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
                         self.pin = pin
                         self.updateActivity(pin: pin,
                                             status: "在设置 → 隐私与安全性 → 开发者模式里确认配对")
-                        self.log?("wireless pair: PIN shown in app and Live Activity")
+                        self.postPairingPINNotification(pin: pin)
+                        self.log?("wireless pair: PIN shown in app, Live Activity and notification")
                     }
                 }
             )
@@ -145,6 +148,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         stopAdvertising()
         endBackgroundTask()
         endActivity(status: "已取消")
+        clearPairingPINNotification()
         phase = .idle
         pin = nil
         serviceName = nil
@@ -160,6 +164,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         stopAdvertising()
         endBackgroundTask()
         endActivity(status: "已结束")
+        clearPairingPINNotification()
         phase = .idle
         pin = nil
         serviceName = nil
@@ -173,6 +178,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         case .success(let record):
             phase = .paired
             endActivity(status: "配对完成")
+            clearPairingPINNotification()
             log?("wireless pair: completed, record \(record.count) bytes")
             onPaired?(record)
         case .failure(let error):
@@ -236,6 +242,51 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         guard backgroundTask != .invalid else { return }
         UIApplication.shared.endBackgroundTask(backgroundTask)
         backgroundTask = .invalid
+    }
+
+    // MARK: - Instant notification (PIN in Notification Center / banner)
+
+    private func preparePairingNotifications() {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { settings in
+            guard settings.authorizationStatus == .notDetermined else { return }
+            center.requestAuthorization(options: [.alert, .sound]) { _, _ in }
+        }
+    }
+
+    private func postPairingPINNotification(pin: String) {
+        let center = UNUserNotificationCenter.current()
+        center.getNotificationSettings { [weak self] settings in
+            let deliver = {
+                let content = UNMutableNotificationContent()
+                content.title = L("3uFPSync-iOS 配对")
+                content.body = String(format: L("配对码：%@"), pin) + "\n"
+                    + L("到 设置 → 隐私与安全性 → 开发者模式 里确认配对")
+                content.sound = .default
+                content.threadIdentifier = "fpsync.pairing"
+                let request = UNNotificationRequest(identifier: "fpsync.pairing.pin",
+                                                    content: content, trigger: nil)
+                center.removeDeliveredNotifications(withIdentifiers: ["fpsync.pairing.pin"])
+                center.add(request)
+            }
+            if settings.authorizationStatus == .authorized || settings.authorizationStatus == .provisional {
+                deliver()
+            } else if settings.authorizationStatus == .notDetermined {
+                center.requestAuthorization(options: [.alert, .sound]) { granted, _ in
+                    if granted { deliver() }
+                }
+            } else {
+                Task { @MainActor in
+                    self?.log?("wireless pair: notifications denied, PIN shows in app and Live Activity only")
+                }
+            }
+        }
+    }
+
+    private func clearPairingPINNotification() {
+        let center = UNUserNotificationCenter.current()
+        center.removePendingNotificationRequests(withIdentifiers: ["fpsync.pairing.pin"])
+        center.removeDeliveredNotifications(withIdentifiers: ["fpsync.pairing.pin"])
     }
 
     // MARK: - Live Activity (PIN on the Dynamic Island)

@@ -45,6 +45,11 @@ enum L10n {
 
     private static let translations: [String: [String: String]] = [
         "zh-Hant": [
+            "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "到「設定 → 隱私權與安全性 → 開發者模式」裡確認配對",
+            "配对码：%@": "配對碼：%@",
+            "3uFPSync-iOS 配对": "3uFPSync-iOS 配對",
+            "正在生成配对码…": "正在產生配對碼…",
+            "无线配对": "無線配對",
             "只能导入 .ipa 文件": "只能匯入 .ipa 檔案",
             "安装": "安裝",
             "设置": "設定",
@@ -238,6 +243,11 @@ enum L10n {
             "导出日志": "匯出日誌",
         ],
         "en": [
+            "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "Confirm the pair in Settings → Privacy & Security → Developer Mode",
+            "配对码：%@": "Pairing code: %@",
+            "3uFPSync-iOS 配对": "3uFPSync-iOS Pairing",
+            "正在生成配对码…": "Generating pairing code…",
+            "无线配对": "Wireless Pairing",
             "只能导入 .ipa 文件": "Only .ipa files can be imported",
             "安装": "Install",
             "设置": "Settings",
@@ -431,6 +441,11 @@ enum L10n {
             "导出日志": "Export log",
         ],
         "ja": [
+            "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "「設定 → プライバシーとセキュリティ → デベロッパモード」でペアリングを確認してください",
+            "配对码：%@": "ペアリングコード：%@",
+            "3uFPSync-iOS 配对": "3uFPSync-iOS ペアリング",
+            "正在生成配对码…": "ペアリングコードを生成中…",
+            "无线配对": "ワイヤレスペアリング",
             "只能导入 .ipa 文件": ".ipa ファイルのみ読み込めます",
             "安装": "インストール",
             "设置": "設定",
@@ -624,6 +639,11 @@ enum L10n {
             "导出日志": "ログを書き出す",
         ],
         "ko": [
+            "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "'설정 → 개인정보 보호 및 보안 → 개발자 모드'에서 페어링을 확인하세요",
+            "配对码：%@": "페어링 코드: %@",
+            "3uFPSync-iOS 配对": "3uFPSync-iOS 페어링",
+            "正在生成配对码…": "페어링 코드 생성 중…",
+            "无线配对": "무선 페어링",
             "只能导入 .ipa 文件": ".ipa 파일만 가져올 수 있습니다",
             "安装": "설치",
             "设置": "설정",
@@ -817,6 +837,11 @@ enum L10n {
             "导出日志": "로그 내보내기",
         ],
         "es": [
+            "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "Confirma la vinculación en Ajustes → Privacidad y seguridad → Modo desarrollador",
+            "配对码：%@": "Código de vinculación: %@",
+            "3uFPSync-iOS 配对": "Vinculación de 3uFPSync-iOS",
+            "正在生成配对码…": "Generando código de vinculación…",
+            "无线配对": "Vinculación inalámbrica",
             "只能导入 .ipa 文件": "Solo se pueden importar archivos .ipa",
             "安装": "Instalar",
             "设置": "Ajustes",
@@ -1010,6 +1035,11 @@ enum L10n {
             "导出日志": "Exportar registro",
         ],
         "ar": [
+            "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "أكّد الاقتران من الإعدادات → الخصوصية والأمان → وضع المطوّر",
+            "配对码：%@": "رمز الاقتران: %@",
+            "3uFPSync-iOS 配对": "اقتران 3uFPSync-iOS",
+            "正在生成配对码…": "جارٍ إنشاء رمز الاقتران…",
+            "无线配对": "الاقتران اللاسلكي",
             "只能导入 .ipa 文件": "يمكن استيراد ملفات ‎.ipa فقط",
             "安装": "تثبيت",
             "设置": "الإعدادات",

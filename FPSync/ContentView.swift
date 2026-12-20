@@ -62,6 +62,9 @@ struct InstallView: View {
             ScrollView {
                 VStack(alignment: .leading, spacing: 16) {
                     statusCard
+                    if model.wireless.isRunning && !model.isInstalling {
+                        pairingCodeCard
+                    }
                     if !model.hasPairing && !model.isInstalling {
                         pairingGuidancePanel
                     }
@@ -260,6 +263,62 @@ struct InstallView: View {
                         tint: Theme.warning)
             SecondaryActionButton(title: L("前往设置"), systemImage: "gearshape") {
                 selectedTab = .settings
+            }
+        }
+    }
+
+    // MARK: Pairing code
+
+    private var pairingCodeCard: some View {
+        Card {
+            VStack(alignment: .leading, spacing: 14) {
+                HStack(alignment: .center, spacing: 12) {
+                    IconTile(symbol: "wifi", side: 34)
+                    VStack(alignment: .leading, spacing: 2) {
+                        Text(L("无线配对"))
+                            .font(.cardTitle)
+                        Text(L("正在等待设备连接"))
+                            .font(.cardBody)
+                            .foregroundStyle(.secondary)
+                    }
+                    Spacer(minLength: 0)
+                }
+                if let pin = model.wireless.pin {
+                    VStack(alignment: .leading, spacing: 8) {
+                        Text(L("配对码"))
+                            .font(.rowCaption)
+                            .foregroundStyle(.secondary)
+                        Text(pin)
+                            .font(.system(size: 42, weight: .bold, design: .monospaced))
+                            .tracking(4)
+                            .frame(maxWidth: .infinity, alignment: .center)
+                            .textSelection(.enabled)
+                            .accessibilityLabel(String(format: L("配对码 %@"),
+                                                       pin.map { String($0) }.joined(separator: " ")))
+                    }
+                    .padding(14)
+                    .frame(maxWidth: .infinity, alignment: .leading)
+                    .background(Theme.field, in: RoundedRectangle(cornerRadius: Theme.fieldRadius, style: .continuous))
+                    Text(String(format: L("打开 设置 → 隐私与安全性 → 开发者模式，点「%@」配对；配对码也会显示在灵动岛。"),
+                                WirelessPairing.displayName))
+                        .font(.rowCaption)
+                        .foregroundStyle(.secondary)
+                        .fixedSize(horizontal: false, vertical: true)
+                } else {
+                    HStack(spacing: 10) {
+                        ProgressView()
+                            .controlSize(.small)
+                            .accessibilityHidden(true)
+                        Text(L("正在生成配对码…"))
+                            .font(.rowCaption)
+                            .foregroundStyle(.secondary)
+                    }
+                }
+                SecondaryActionButton(title: L("取消配对"),
+                                      systemImage: "xmark.circle",
+                                      tint: Theme.danger) {
+                    model.wireless.cancel()
+                }
             }
         }
     }

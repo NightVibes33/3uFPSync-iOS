@@ -55,6 +55,15 @@ final class ShareViewController: UIViewController {
             finishImport()
             return
         }
+        guard ImportedIPAStore.containerURL != nil else {
+            DispatchQueue.main.async {
+                self.spinner.stopAnimating()
+                self.titleLabel.text = "无法导入"
+                self.detailLabel.text = "分享扩展缺少 App Group 权限，请使用包含 FPSyncShare.entitlements 的签名重新安装。"
+                self.doneButton.isHidden = false
+            }
+            return
+        }
         DispatchQueue.global(qos: .userInitiated).async {
             for provider in providers {
                 let semaphore = DispatchSemaphore(value: 0)
@@ -88,14 +97,18 @@ final class ShareViewController: UIViewController {
     }
 
     private static func preferredTypeIdentifier(for provider: NSItemProvider) -> String {
+        let identifiers = provider.registeredTypeIdentifiers
         if let ipa = UTType(filenameExtension: "ipa", conformingTo: .data),
-           provider.hasItemConformingToTypeIdentifier(ipa.identifier) {
+           identifiers.contains(ipa.identifier) {
             return ipa.identifier
         }
-        if provider.hasItemConformingToTypeIdentifier(UTType.data.identifier) {
+        if identifiers.contains(UTType.data.identifier) {
             return UTType.data.identifier
         }
-        return UTType.item.identifier
+        if let data = identifiers.first(where: { $0 != UTType.item.identifier }) {
+            return data
+        }
+        return identifiers.first ?? UTType.data.identifier
     }
 
     private func finishImport() {
@@ -121,13 +134,23 @@ final class ShareViewController: UIViewController {
             complete()
             return
         }
-        extensionContext?.open(url) { [weak self] _ in
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
-                self?.complete()
+        extensionContext?.open(url) { [weak self] success in
+            DispatchQueue.main.async {
+                guard let self else { return }
+                if success {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                        self?.complete()
+                    }
+                } else {
+                    self.titleLabel.text = "已导入 3uFPSync-iOS"
+                    self.detailLabel.text = "请打开 3uFPSync-iOS 查看并安装。"
+                    self.doneButton.isHidden = false
+                }
             }
         }
         DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
-            self?.complete()
+            guard let self, !self.didComplete else { return }
+            if self.doneButton.isHidden { self.complete() }
         }
     }
 
