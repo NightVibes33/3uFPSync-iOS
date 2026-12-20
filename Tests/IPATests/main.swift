@@ -353,7 +353,10 @@ private func runTests() throws {
         failures += 1
         print("FAIL - malformed SINF should throw")
     } catch {
-        expect(error.localizedDescription.contains("priv 长度不受支持"),
+        let privParts = L("priv 长度不受支持（%d 字节）").components(separatedBy: "%d")
+        expect(privParts.count == 2
+               && error.localizedDescription.contains(privParts[0])
+               && error.localizedDescription.contains(privParts[1]),
                "malformed SINF error not masked by source credential")
     }
 
@@ -363,7 +366,7 @@ private func runTests() throws {
         failures += 1
         print("FAIL - wrong credential should throw")
     } catch {
-        expect(error.localizedDescription == "该 IPA 的 SINF 不是 c1f2 凭证加密", "wrong credential error message")
+        expect(error.localizedDescription == L("该 IPA 的 SINF 不是 c1f2 凭证加密"), "wrong credential error message")
     }
 
     // 非 c1f2 加密的 SINF：没有源凭证必须拒绝；提供源凭证后应先用 c1f2 解失败、再用源凭证解，并用 c1f2 重包
@@ -374,7 +377,7 @@ private func runTests() throws {
         failures += 1
         print("FAIL - foreign credential SINF without source credential should throw")
     } catch {
-        expect(error.localizedDescription == "该 IPA 的 SINF 不是 c1f2 凭证加密", "foreign SINF rejected without source credential")
+        expect(error.localizedDescription == L("该 IPA 的 SINF 不是 c1f2 凭证加密"), "foreign SINF rejected without source credential")
     }
     let foreignOutcome = try SINFProcessor.process(sinfData: foreign,
                                                    credentialHex: IPAPersonalizer.credentialHex,
@@ -394,7 +397,7 @@ private func runTests() throws {
         failures += 1
         print("FAIL - wrong source credential should throw")
     } catch {
-        expect(error.localizedDescription == "该 IPA 的 SINF 无法用 c1f2 或提供的源凭证解密",
+        expect(error.localizedDescription == L("该 IPA 的 SINF 无法用 c1f2 或提供的源凭证解密"),
                "wrong source credential error message")
     }
 
@@ -426,7 +429,7 @@ private func runTests() throws {
         failures += 1
         print("FAIL - unencrypted IPA should be rejected")
     } catch {
-        expect(error.localizedDescription.contains("不提供安装"), "unencrypted IPA rejected")
+        expect(error.localizedDescription == L("仅支持 App Store 下架的加密 IPA；未加密或已解密的 IPA 不提供安装"), "unencrypted IPA rejected")
     }
 
     // ZIP 异常路径：路径穿越与重复条目必须拒绝
@@ -439,7 +442,7 @@ private func runTests() throws {
         failures += 1
         print("FAIL - path traversal should throw")
     } catch {
-        expect(error.localizedDescription.contains("不安全的路径"), "path traversal rejected")
+        expect(error.localizedDescription == String(format: L("IPA 包含不安全的路径：%@"), "Payload/../../evil.txt"), "path traversal rejected")
     }
     let duplicateURL = tempDir.appendingPathComponent("fpsync-ipa-dup-\(UUID().uuidString).ipa")
     defer { try? FileManager.default.removeItem(at: duplicateURL) }
@@ -449,7 +452,7 @@ private func runTests() throws {
         failures += 1
         print("FAIL - duplicate entry should throw")
     } catch {
-        expect(error.localizedDescription.contains("重复条目"), "duplicate entry rejected")
+        expect(error.localizedDescription == String(format: L("IPA 包含重复条目：%@"), "a.txt"), "duplicate entry rejected")
     }
 }
 
