@@ -39,9 +39,7 @@ struct SettingsView: View {
             } message: {
                 Text(model.importError ?? "")
             }
-            .confirmationDialog(L("清除配对记录？"),
-                                isPresented: $showClearConfirmation,
-                                titleVisibility: .visible) {
+            .alert(L("清除配对记录？"), isPresented: $showClearConfirmation) {
                 Button(L("清除配对记录"), role: .destructive) {
                     model.wireless.reset()
                     model.clearPairing()
