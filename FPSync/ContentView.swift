@@ -25,6 +25,7 @@ struct ContentView: View {
         .tint(Theme.accent)
         .id("\(appLanguage)-\(languageRefresh)")
         .environment(\.locale, L10n.locale)
+        .environment(\.layoutDirection, L10n.isRTL ? .rightToLeft : .leftToRight)
         .task { model.loopback.startMonitoring() }
         .onOpenURL { url in
             selectedTab = .install

@@ -35,6 +35,7 @@
 		<string>ja</string>
 		<string>ko</string>
 		<string>es</string>
+		<string>ar</string>
 	</array>
 	<key>CFBundleName</key>
 	<string>$(PRODUCT_NAME)</string>
