@@ -45,6 +45,7 @@ enum L10n {
 
     private static let translations: [String: [String: String]] = [
         "zh-Hant": [
+            "只能导入 .ipa 文件": "只能匯入 .ipa 檔案",
             "安装": "安裝",
             "设置": "設定",
             "选择 IPA 失败": "選擇 IPA 失敗",
@@ -237,6 +238,7 @@ enum L10n {
             "导出日志": "匯出日誌",
         ],
         "en": [
+            "只能导入 .ipa 文件": "Only .ipa files can be imported",
             "安装": "Install",
             "设置": "Settings",
             "选择 IPA 失败": "Failed to select IPA",
@@ -429,6 +431,7 @@ enum L10n {
             "导出日志": "Export log",
         ],
         "ja": [
+            "只能导入 .ipa 文件": ".ipa ファイルのみ読み込めます",
             "安装": "インストール",
             "设置": "設定",
             "选择 IPA 失败": "IPA の選択に失敗しました",
@@ -621,6 +624,7 @@ enum L10n {
             "导出日志": "ログを書き出す",
         ],
         "ko": [
+            "只能导入 .ipa 文件": ".ipa 파일만 가져올 수 있습니다",
             "安装": "설치",
             "设置": "설정",
             "选择 IPA 失败": "IPA 선택 실패",
@@ -813,6 +817,7 @@ enum L10n {
             "导出日志": "로그 내보내기",
         ],
         "es": [
+            "只能导入 .ipa 文件": "Solo se pueden importar archivos .ipa",
             "安装": "Instalar",
             "设置": "Ajustes",
             "选择 IPA 失败": "No se pudo seleccionar el IPA",
@@ -1005,6 +1010,7 @@ enum L10n {
             "导出日志": "Exportar registro",
         ],
         "ar": [
+            "只能导入 .ipa 文件": "يمكن استيراد ملفات ‎.ipa فقط",
             "安装": "تثبيت",
             "设置": "الإعدادات",
             "选择 IPA 失败": "تعذّر اختيار IPA",

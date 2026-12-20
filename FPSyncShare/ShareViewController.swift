@@ -10,6 +10,7 @@ final class ShareViewController: UIViewController {
     private let doneButton = UIButton(type: .system)
     private var importedCount = 0
     private var failedCount = 0
+    private var didComplete = false
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -65,6 +66,10 @@ final class ShareViewController: UIViewController {
                         return
                     }
                     let name = url.lastPathComponent
+                    guard name.lowercased().hasSuffix(".ipa") else {
+                        DispatchQueue.main.async { self.failedCount += 1 }
+                        return
+                    }
                     let tmp = FileManager.default.temporaryDirectory
                         .appendingPathComponent("share-\(UUID().uuidString)-\(name)")
                     do {
@@ -95,20 +100,44 @@ final class ShareViewController: UIViewController {
 
     private func finishImport() {
         spinner.stopAnimating()
-        doneButton.isHidden = false
-        if importedCount > 0 && failedCount == 0 {
+        doneButton.isHidden = true
+        if importedCount > 0 {
             titleLabel.text = "已导入 3uFPSync-iOS"
-            detailLabel.text = "共 \(importedCount) 个 IPA。打开 3uFPSync-iOS 即可在安装页看到并安装。"
-        } else if importedCount > 0 {
-            titleLabel.text = "部分导入成功"
-            detailLabel.text = "成功 \(importedCount) 个，失败 \(failedCount) 个。"
+            detailLabel.text = "共 \(importedCount) 个 IPA，正在打开 3uFPSync-iOS…"
+            openContainingApp()
         } else {
             titleLabel.text = "没有可导入的 IPA"
-            detailLabel.text = "请选择 .ipa 文件后重试。"
+            detailLabel.text = failedCount > 0 ? "只能分享 .ipa 文件。" : "请选择 .ipa 文件后重试。"
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
+                self?.complete()
+            }
         }
     }
 
-    @objc private func finish() {
+    /// Jump straight into the host app; the app reloads the shared IPA
+    /// library on open and auto-selects the newly imported files.
+    private func openContainingApp() {
+        guard let url = URL(string: "3ufpsync://import") else {
+            complete()
+            return
+        }
+        extensionContext?.open(url) { [weak self] _ in
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                self?.complete()
+            }
+        }
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+            self?.complete()
+        }
+    }
+
+    private func complete() {
+        guard !didComplete else { return }
+        didComplete = true
         extensionContext?.completeRequest(returningItems: nil)
+    }
+
+    @objc private func finish() {
+        complete()
     }
 }

@@ -29,7 +29,11 @@ struct ContentView: View {
         .task { model.loopback.startMonitoring() }
         .onOpenURL { url in
             selectedTab = .install
-            model.importIPAs(from: [url])
+            if url.isFileURL {
+                model.importIPAs(from: [url])
+            } else if url.scheme?.lowercased() == "3ufpsync" {
+                model.reloadImportedIPAs()
+            }
         }
         .onChange(of: scenePhase) { _, phase in
             if phase == .active {

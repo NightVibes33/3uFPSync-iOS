@@ -300,9 +300,14 @@ final class InstallViewModel: ObservableObject {
     func importIPAs(from urls: [URL]) {
         guard !urls.isEmpty, !isInstalling else { return }
         selectionError = nil
+        let ipaURLs = urls.filter { $0.pathExtension.lowercased() == "ipa" }
+        guard !ipaURLs.isEmpty else {
+            selectionError = L("只能导入 .ipa 文件")
+            return
+        }
         Task { @MainActor in
             let outcomes: [(ImportedIPARecord?, String?)] = await Task.detached(priority: .userInitiated) {
-                urls.map { url -> (ImportedIPARecord?, String?) in
+                ipaURLs.map { url -> (ImportedIPARecord?, String?) in
                     do { return (try ImportedIPAStore.importFile(from: url), nil) }
                     catch { return (nil, error.localizedDescription) }
                 }
