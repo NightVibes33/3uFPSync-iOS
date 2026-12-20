@@ -151,11 +151,9 @@ final class LoopbackTunnel: ObservableObject {
         }
         if result == 0 { return true }
         guard errno == EINPROGRESS else { return false }
-        var writeSet = fd_set()
-        FD_ZERO(&writeSet)
-        FD_SET(fd, &writeSet)
-        var tv = timeval(tv_sec: Int(timeout), tv_usec: Int32((timeout - floor(timeout)) * 1_000_000))
-        let selected = select(fd + 1, nil, &writeSet, nil, &tv)
+        var descriptor = pollfd(fd: fd, events: Int16(POLLOUT), revents: 0)
+        let timeoutMilliseconds = Int32(max(1, timeout * 1000))
+        let selected = poll(&descriptor, 1, timeoutMilliseconds)
         guard selected > 0 else { return false }
         var soError: Int32 = 0
         var length = socklen_t(MemoryLayout<Int32>.size)

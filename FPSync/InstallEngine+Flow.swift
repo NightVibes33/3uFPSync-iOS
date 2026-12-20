@@ -271,8 +271,8 @@ extension InstallEngine {
                                              keyTypeSupport: UInt32, cancelToken: CancelToken,
                                              announceProgress: Bool,
                                              stageEvent: (InstallStage, String) -> Void,
-                                             log: (String) -> Void,
-                                             onEvent: (InstallEvent) -> Void) throws {
+                                             log: @escaping (String) -> Void,
+                                             onEvent: @escaping (InstallEvent) -> Void) throws {
         func checkCancelled() throws {
             if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
         }
