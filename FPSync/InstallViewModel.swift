@@ -3,12 +3,25 @@ import Foundation
 import SwiftUI
 import UIKit
 
-/// A user-picked IPA copied into the app container so the background install
+/// A user-imported IPA stored in the shared library so the background install
 /// task keeps file access after the document picker's security scope ends.
-struct SelectedIPA: Equatable, Sendable {
+struct SelectedIPA: Identifiable, Equatable, Sendable {
+    let id: UUID
     let fileURL: URL
     let originalName: String
     let byteCount: Int64
+
+    init(id: UUID, fileURL: URL, originalName: String, byteCount: Int64) {
+        self.id = id
+        self.fileURL = fileURL
+        self.originalName = originalName
+        self.byteCount = byteCount
+    }
+
+    init(record: ImportedIPARecord) {
+        self.init(id: record.id, fileURL: record.fileURL,
+                  originalName: record.originalName, byteCount: record.byteCount)
+    }
 }
 
 /// UI state for the installer: pairing record, loopback tunnel, wireless
@@ -23,10 +36,14 @@ final class InstallViewModel: ObservableObject {
     @Published var importError: String?
     @Published private(set) var pairingFeedbackCount = 0
 
-    // MARK: - Source selection
+    // MARK: - Imported IPA library
 
-    @Published private(set) var selectedIPA: SelectedIPA?
+    @Published private(set) var importedIPAs: [SelectedIPA] = []
+    @Published private(set) var selectedIPAIDs: Set<UUID> = []
     @Published var selectionError: String?
+    @Published private(set) var batchReports: [InstallReport] = []
+    @Published private(set) var batchTotal = 0
+    @Published private(set) var batchIndex = 0
 
     // MARK: - Install job
 
@@ -69,6 +86,9 @@ final class InstallViewModel: ObservableObject {
     private var activeRunID = 0
     private var receivedFinished = false
     private var lastRunConfig: RunConfiguration?
+    private var batchContinuation: CheckedContinuation<Void, Never>?
+    private var itemProgress: Double = 0
+    private var lastBatchItems: [SelectedIPA] = []
     private var loopbackSubscription: AnyCancellable?
     private var wirelessSubscription: AnyCancellable?
 
@@ -84,6 +104,7 @@ final class InstallViewModel: ObservableObject {
         }
         authorizedUDID = UserDefaults.standard.string(forKey: "lastAuthorizedUDID")
         loadStoredPairing()
+        loadImportedIPAs()
 
         // Forward nested ObservableObject changes so views observing this model
         // refresh when the tunnel or wireless pairing state changes.
@@ -110,9 +131,25 @@ final class InstallViewModel: ObservableObject {
     var progressPercent: Int { Int((min(max(progress, 0), 1) * 100).rounded()) }
 
     var pairingDetail: String {
-        guard let kind = pairingKind else { return "未配对" }
-        let name = pairingName ?? "配对记录"
+        guard let kind = pairingKind else { return L("未配对") }
+        let name = pairingName ?? L("配对记录")
         return "\(kind.rawValue) · \(name) · \(byteCountText(Int64(pairingByteCount)))"
+    }
+
+    var selectedIPAs: [SelectedIPA] {
+        importedIPAs.filter { selectedIPAIDs.contains($0.id) }
+    }
+
+    var hasStoredAuthorization: Bool {
+        authorizationDate != nil && authorizedUDID != nil
+    }
+
+    var isBatchResult: Bool {
+        batchTotal > 1 && !batchReports.isEmpty && !isInstalling
+    }
+
+    var batchSucceededCount: Int {
+        batchReports.filter { $0.installed }.count
     }
 
     var appVersionText: String {
@@ -132,7 +169,7 @@ final class InstallViewModel: ObservableObject {
               let kind = PairingRecord.detectKind(data: data) else { return }
         pairingData = data
         pairingKind = kind
-        pairingName = "已保存的配对文件"
+        pairingName = L("已保存的配对文件")
         pairingByteCount = data.count
         excludePairingFromBackup()
         appendLog("已载入本机保存的配对记录（\(kind.rawValue)，\(data.count) 字节）")
@@ -157,18 +194,18 @@ final class InstallViewModel: ObservableObject {
         do {
             let values = try url.resourceValues(forKeys: [.fileSizeKey])
             if let size = values.fileSize, size > maxPairingBytes {
-                importError = "文件太大（\(size) 字节），不是有效的配对文件。"
+                importError = String(format: L("文件太大（%d 字节），不是有效的配对文件。"), size)
                 appendLog("导入失败：文件过大（\(size) 字节）")
                 return
             }
             let data = try Data(contentsOf: url)
             guard data.count <= maxPairingBytes else {
-                importError = "文件太大（\(data.count) 字节），不是有效的配对文件。"
+                importError = String(format: L("文件太大（%d 字节），不是有效的配对文件。"), data.count)
                 appendLog("导入失败：文件过大（\(data.count) 字节）")
                 return
             }
             guard let kind = PairingRecord.detectKind(data: data) else {
-                importError = "这个文件不是配对文件：缺少远程配对或传统配对所需的字段。"
+                importError = L("这个文件不是配对文件：缺少远程配对或传统配对所需的字段。")
                 appendLog("导入失败：无法识别的配对文件 \(url.lastPathComponent)")
                 return
             }
@@ -181,7 +218,7 @@ final class InstallViewModel: ObservableObject {
             pairingFeedbackCount += 1
             appendLog("已导入配对文件 \(url.lastPathComponent)，类型=\(kind.rawValue)，大小=\(data.count) 字节")
         } catch {
-            importError = "读取失败：\(error.localizedDescription)"
+            importError = String(format: L("读取失败：%@"), error.localizedDescription)
             appendLog("导入失败：\(error.localizedDescription)")
         }
     }
@@ -190,25 +227,25 @@ final class InstallViewModel: ObservableObject {
     /// same storage, same detection chain as an imported pairing file.
     func adoptWirelessPairing(_ data: Data) {
         guard data.count <= maxPairingBytes else {
-            importError = "无线配对返回的记录过大（\(data.count) 字节），已拒绝保存。"
+            importError = String(format: L("无线配对返回的记录过大（%d 字节），已拒绝保存。"), data.count)
             appendLog("无线配对记录被拒绝：\(data.count) 字节")
             return
         }
         guard let kind = PairingRecord.detectKind(data: data) else {
-            importError = "无线配对返回的记录无法识别，请重试或改用导入配对文件。"
+            importError = L("无线配对返回的记录无法识别，请重试或改用导入配对文件。")
             appendLog("无线配对记录被拒绝：无法识别，\(data.count) 字节")
             return
         }
         do {
             try savePairing(data)
         } catch {
-            importError = "配对记录保存失败：\(error.localizedDescription)"
+            importError = String(format: L("配对记录保存失败：%@"), error.localizedDescription)
             appendLog("无线配对记录保存失败：\(error.localizedDescription)")
             return
         }
         pairingData = data
         pairingKind = kind
-        pairingName = "无线配对记录"
+        pairingName = L("无线配对记录")
         pairingByteCount = data.count
         importError = nil
         pairingFeedbackCount += 1
@@ -224,58 +261,115 @@ final class InstallViewModel: ObservableObject {
         appendLog("已清除配对记录")
     }
 
-    // MARK: - IPA selection
+    // MARK: - Imported IPA library
 
-    func selectIPA(from url: URL) {
-        guard !isInstalling else { return }
-        selectionError = nil
-        let originalName = url.lastPathComponent
-        Task { @MainActor in
-            do {
-                let copied = try await Self.copyIPA(from: url, originalName: originalName)
-                guard !self.isInstalling else {
-                    try? FileManager.default.removeItem(at: copied.fileURL)
-                    return
-                }
-                if let previous = self.selectedIPA {
-                    try? FileManager.default.removeItem(at: previous.fileURL)
-                }
-                self.selectedIPA = copied
-                self.appendLog("已选择 IPA：\(copied.originalName)，大小 \(byteCountText(copied.byteCount))")
-            } catch {
-                self.selectionError = "无法读取所选文件：\(error.localizedDescription)"
+    private func loadImportedIPAs() {
+        let records = ImportedIPAStore.loadRecords()
+        importedIPAs = records.map(SelectedIPA.init(record:))
+        let valid = Set(importedIPAs.map(\.id))
+        if let stored = UserDefaults.standard.stringArray(forKey: "selectedIPAIDs") {
+            selectedIPAIDs = Set(stored.compactMap(UUID.init(uuidString:))).intersection(valid)
+        } else {
+            selectedIPAIDs = valid
+        }
+        persistSelection()
+    }
+
+    /// Reload the shared library (e.g. after returning from the share extension).
+    func reloadImportedIPAs() {
+        let records = ImportedIPAStore.loadRecords()
+        let previous = Set(importedIPAs.map(\.id))
+        importedIPAs = records.map(SelectedIPA.init(record:))
+        selectedIPAIDs = selectedIPAIDs.intersection(Set(importedIPAs.map(\.id)))
+        persistSelection()
+        let added = importedIPAs.filter { !previous.contains($0.id) }
+        if !added.isEmpty {
+            selectedIPAIDs.formUnion(added.map(\.id))
+            persistSelection()
+            for item in added {
+                appendLog("已导入 IPA：\(item.originalName)，大小 \(byteCountText(item.byteCount))")
             }
         }
     }
 
-    nonisolated private static func copyIPA(from url: URL, originalName: String) async throws -> SelectedIPA {
-        try await Task.detached(priority: .userInitiated) {
-            let didAccess = url.startAccessingSecurityScopedResource()
-            defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
-            let directory = FileManager.default.temporaryDirectory
-                .appendingPathComponent("SelectedIPA", isDirectory: true)
-            try FileManager.default.createDirectory(at: directory, withIntermediateDirectories: true)
-            let ext = url.pathExtension.isEmpty ? "ipa" : url.pathExtension
-            let destination = directory.appendingPathComponent("payload-\(UUID().uuidString).\(ext)")
-            try FileManager.default.copyItem(at: url, to: destination)
-            let values = try? destination.resourceValues(forKeys: [.fileSizeKey])
-            let size = Int64(values?.fileSize ?? 0)
-            return SelectedIPA(fileURL: destination, originalName: originalName, byteCount: size)
-        }.value
+    private func persistSelection() {
+        UserDefaults.standard.set(selectedIPAIDs.map(\.uuidString), forKey: "selectedIPAIDs")
+    }
+
+    /// Import one or more IPAs from the document picker or an external app.
+    func importIPAs(from urls: [URL]) {
+        guard !urls.isEmpty, !isInstalling else { return }
+        selectionError = nil
+        Task { @MainActor in
+            let outcomes: [(ImportedIPARecord?, String?)] = await Task.detached(priority: .userInitiated) {
+                urls.map { url -> (ImportedIPARecord?, String?) in
+                    do { return (try ImportedIPAStore.importFile(from: url), nil) }
+                    catch { return (nil, error.localizedDescription) }
+                }
+            }.value
+            self.reloadImportedIPAs()
+            var newIDs = Set<UUID>()
+            var failures: [String] = []
+            for (record, error) in outcomes {
+                if let record {
+                    newIDs.insert(record.id)
+                    self.appendLog("已导入 IPA：\(record.originalName)，大小 \(byteCountText(record.byteCount))")
+                } else if let error {
+                    failures.append(error)
+                }
+            }
+            self.selectedIPAIDs.formUnion(newIDs)
+            self.persistSelection()
+            if !failures.isEmpty {
+                self.selectionError = String(format: L("部分 IPA 导入失败：%@"), failures[0])
+            }
+        }
+    }
+
+    func toggleSelection(for ipa: SelectedIPA) {
+        if selectedIPAIDs.contains(ipa.id) {
+            selectedIPAIDs.remove(ipa.id)
+        } else {
+            selectedIPAIDs.insert(ipa.id)
+        }
+        persistSelection()
+    }
+
+    func selectAllImportedIPAs() {
+        selectedIPAIDs = Set(importedIPAs.map(\.id))
+        persistSelection()
+    }
+
+    func clearImportedSelection() {
+        selectedIPAIDs.removeAll()
+        persistSelection()
+    }
+
+    func removeImportedIPA(_ ipa: SelectedIPA) {
+        guard !isInstalling else { return }
+        ImportedIPAStore.delete(ImportedIPARecord(id: ipa.id,
+                                                   storedName: ipa.fileURL.lastPathComponent,
+                                                   originalName: ipa.originalName,
+                                                   byteCount: ipa.byteCount,
+                                                   addedAt: Date()))
+        importedIPAs.removeAll { $0.id == ipa.id }
+        selectedIPAIDs.remove(ipa.id)
+        persistSelection()
     }
 
     // MARK: - Install
 
     func run(source: InstallSource) {
         guard !isInstalling else { return }
-        guard let configuration = makeConfiguration() else {
-            installError = "尚未配对。请先在“设置”里完成无线配对或导入配对文件。"
+        let skipAuthorization = source != .reauthorize && hasStoredAuthorization
+        guard let configuration = makeConfiguration(skipAuthorization: skipAuthorization) else {
+            installError = L("尚未配对。请先在“设置”里完成无线配对或导入配对文件。")
             failureFeedbackCount += 1
             appendLog("无法开始安装：缺少配对记录")
             return
         }
         if case .ipaFile(let url) = source, !FileManager.default.fileExists(atPath: url.path) {
-            installError = "所选 IPA 文件已不可用，请重新选择。"
+            installError = L("所选 IPA 文件已不可用，请重新选择。")
             failureFeedbackCount += 1
             appendLog("无法开始安装：IPA 文件不存在")
             return
@@ -286,11 +380,16 @@ final class InstallViewModel: ObservableObject {
         receivedFinished = false
         cancelRequested = false
         report = nil
+        batchReports = []
+        batchTotal = 0
+        batchIndex = 0
+        lastBatchItems = []
         installError = nil
         activeStage = nil
         stageNotes = [:]
-        stageMessage = "正在准备安装…"
+        stageMessage = L("正在准备安装…")
         progress = 0
+        itemProgress = 0
         isInstalling = true
         activeSource = source
         let token = CancelToken()
@@ -315,6 +414,98 @@ final class InstallViewModel: ObservableObject {
         }
     }
 
+    /// Install all currently selected IPAs. A single selection runs the normal
+    /// flow; multiple selections run sequentially as one batch.
+    func installSelectedIPAs() {
+        guard !isInstalling else { return }
+        let items = selectedIPAs
+        guard !items.isEmpty else {
+            selectionError = L("请选择要安装的 IPA")
+            return
+        }
+        if items.count == 1 {
+            run(source: .ipaFile(items[0].fileURL))
+            return
+        }
+        startBatch(items)
+    }
+
+    private func startBatch(_ items: [SelectedIPA]) {
+        guard !isInstalling else { return }
+        for item in items where !FileManager.default.fileExists(atPath: item.fileURL.path) {
+            installError = L("所选 IPA 文件已不可用，请重新选择。")
+            failureFeedbackCount += 1
+            appendLog("无法开始批量安装：IPA 文件不存在 \(item.originalName)")
+            return
+        }
+        guard let configuration = makeConfiguration(skipAuthorization: hasStoredAuthorization) else {
+            installError = L("尚未配对。请先在“设置”里完成无线配对或导入配对文件。")
+            failureFeedbackCount += 1
+            appendLog("无法开始安装：缺少配对记录")
+            return
+        }
+
+        activeRunID += 1
+        let runID = activeRunID
+        receivedFinished = false
+        cancelRequested = false
+        report = nil
+        batchReports = []
+        batchTotal = items.count
+        batchIndex = 0
+        lastBatchItems = items
+        installError = nil
+        activeStage = nil
+        stageNotes = [:]
+        stageMessage = L("正在准备安装…")
+        progress = 0
+        itemProgress = 0
+        isInstalling = true
+        activeSource = .ipaFile(items[0].fileURL)
+        let token = CancelToken()
+        currentCancel = token
+        lastRunConfig = RunConfiguration(peerIP: configuration.peerIP,
+                                         lockdownPort: configuration.lockdownPort,
+                                         remotePairingPort: configuration.remotePairingPort)
+        appendLog("=== 开始批量安装 \(items.count) 个 IPA ===")
+        appendLog("对端 \(configuration.peerIP)，lockdown 端口 \(configuration.lockdownPort)，"
+            + "远程配对端口 \(configuration.remotePairingPort)，配对方式=\(configuration.pairingKind.rawValue)")
+
+        Task { @MainActor [weak self] in
+            guard let self else { return }
+            for (index, item) in items.enumerated() {
+                if token.isCancelled { break }
+                self.beginBatchItem(index: index, total: items.count, source: .ipaFile(item.fileURL))
+                await withCheckedContinuation { (continuation: CheckedContinuation<Void, Never>) in
+                    self.batchContinuation = continuation
+                    DispatchQueue.global(qos: .userInitiated).async {
+                        InstallEngine.run(configuration: configuration,
+                                          source: .ipaFile(item.fileURL),
+                                          cancelToken: token) { event in
+                            Task { @MainActor [weak self] in
+                                self?.handle(event, runID: runID)
+                            }
+                        }
+                    }
+                }
+            }
+            self.finishBatch(runID: runID, token: token)
+        }
+    }
+
+    private func beginBatchItem(index: Int, total: Int, source: InstallSource) {
+        batchIndex = index
+        batchTotal = total
+        activeSource = source
+        activeStage = nil
+        stageNotes = [:]
+        stageMessage = L("正在准备安装…")
+        itemProgress = 0
+        receivedFinished = false
+        progress = Double(index) / Double(max(1, total))
+        appendLog("=== 开始安装 \(source.displayName)（\(index + 1)/\(total)） ===")
+    }
+
     /// Re-run only the AirFair authorization sync (no IPA install).
     func reauthorize() {
         guard !isInstalling else { return }
@@ -336,8 +527,8 @@ final class InstallViewModel: ObservableObject {
     }
 
     var authorizationStatusTitle: String {
-        if isReauthorizing { return "授权中…" }
-        return authorizationDate == nil ? "未授权" : "已授权"
+        if isReauthorizing { return L("授权中…") }
+        return authorizationDate == nil ? L("未授权") : L("已授权")
     }
 
     var authorizationStatusSymbol: String {
@@ -355,19 +546,25 @@ final class InstallViewModel: ObservableObject {
         let formatter = DateFormatter()
         formatter.dateStyle = .medium
         formatter.timeStyle = .short
-        return "上次授权：\(formatter.string(from: authorizationDate))"
+        formatter.locale = L10n.locale
+        return String(format: L("上次授权：%@"), formatter.string(from: authorizationDate))
     }
 
     func cancelInstall() {
         guard isInstalling, !cancelRequested else { return }
         cancelRequested = true
-        stageMessage = "正在取消安装…"
+        stageMessage = L("正在取消安装…")
         currentCancel?.cancel()
         appendLog("已请求取消安装")
     }
 
     func retryLastInstall() {
-        guard !isInstalling, let source = activeSource else { return }
+        guard !isInstalling else { return }
+        if batchTotal > 1 && !lastBatchItems.isEmpty {
+            installSelectedIPAs()
+            return
+        }
+        guard let source = activeSource else { return }
         run(source: source)
     }
 
@@ -375,6 +572,10 @@ final class InstallViewModel: ObservableObject {
     func dismissOutcome() {
         guard !isInstalling else { return }
         report = nil
+        batchReports = []
+        batchTotal = 0
+        batchIndex = 0
+        lastBatchItems = []
         installError = nil
         activeStage = nil
         stageNotes = [:]
@@ -394,7 +595,7 @@ final class InstallViewModel: ObservableObject {
                 activeStage = .finished
                 stageNotes[stage.rawValue] = message
                 stageMessage = message
-                progress = 1
+                updateItemProgress(1)
             } else {
                 if let previous = activeStage, previous != stage {
                     stageNotes[previous.rawValue] = completionText(for: previous)
@@ -402,7 +603,7 @@ final class InstallViewModel: ObservableObject {
                 activeStage = stage
                 stageMessage = message
                 stageNotes[stage.rawValue] = message
-                progress = max(progress, stageRange(for: stage).lowerBound)
+                updateItemProgress(stageRange(for: stage).lowerBound)
             }
         case .progress(let value):
             // Engine progress is stage-local (0...1); map it into one continuous
@@ -410,7 +611,7 @@ final class InstallViewModel: ObservableObject {
             let sub = min(max(value, 0), 1)
             let range = stageRange(for: activeStage ?? .prepare)
             let mapped = range.lowerBound + (range.upperBound - range.lowerBound) * sub
-            progress = max(progress, min(1, mapped))
+            updateItemProgress(mapped)
         case .log(let line):
             appendLog(line)
         case .authorized(let udid):
@@ -421,29 +622,85 @@ final class InstallViewModel: ObservableObject {
             UserDefaults.standard.set(udid, forKey: "lastAuthorizedUDID")
         case .finished(let report):
             receivedFinished = true
+            if batchTotal > 1 {
+                self.batchReports.append(report)
+                activeStage = .finished
+                stageMessage = report.message
+                updateItemProgress(1)
+                if report.installed {
+                    appendLog("=== 安装完成：\(report.appName) ===")
+                } else {
+                    appendLog("=== 安装未完成：\(report.appName)：\(report.message) ===")
+                }
+                if let continuation = batchContinuation {
+                    batchContinuation = nil
+                    continuation.resume()
+                }
+                return
+            }
             self.report = report
             isInstalling = false
             currentCancel = nil
             if report.installed {
                 activeStage = .finished
-                progress = 1
+                updateItemProgress(1)
                 stageMessage = report.message
                 installError = nil
                 successFeedbackCount += 1
-                let doneLabel = activeSource == .reauthorize ? "授权完成" : "安装完成"
+                let doneLabel = activeSource == .reauthorize ? L("授权完成") : L("安装完成")
                 appendLog("=== \(doneLabel)：\(report.appName) ===")
             } else {
                 let trimmed = report.message.trimmingCharacters(in: .whitespacesAndNewlines)
                 if trimmed == "已取消" || (cancelRequested && trimmed.isEmpty) {
-                    installError = "已取消安装"
+                    installError = L("已取消安装")
                 } else {
-                    installError = trimmed.isEmpty ? "安装未完成，请查看日志了解详情。" : trimmed
+                    installError = trimmed.isEmpty ? L("安装未完成，请查看日志了解详情。") : trimmed
                 }
                 failureFeedbackCount += 1
-                let failLabel = activeSource == .reauthorize ? "授权未完成" : "安装未完成"
+                let failLabel = activeSource == .reauthorize ? L("授权未完成") : L("安装未完成")
                 appendLog("=== \(failLabel)：\(installError ?? "") ===")
             }
         }
+    }
+
+    private func updateItemProgress(_ value: Double) {
+        itemProgress = max(itemProgress, min(1, value))
+        if batchTotal > 1 {
+            progress = min(1, (Double(batchIndex) + itemProgress) / Double(batchTotal))
+        } else {
+            progress = itemProgress
+        }
+    }
+
+    private func finishBatch(runID: Int, token: CancelToken) {
+        guard runID == activeRunID else { return }
+        batchContinuation = nil
+        isInstalling = false
+        currentCancel = nil
+        if batchReports.isEmpty {
+            installError = (token.isCancelled || cancelRequested)
+                ? L("已取消安装") : L("安装未完成，请查看日志了解详情。")
+            failureFeedbackCount += 1
+            appendLog("=== 批量安装结束：\(installError ?? "") ===")
+            return
+        }
+        let successCount = batchReports.filter { $0.installed }.count
+        let failedCount = batchReports.count - successCount
+        installError = nil
+        report = nil
+        activeStage = .finished
+        progress = 1
+        if failedCount == 0 {
+            stageMessage = L("全部成功")
+            successFeedbackCount += 1
+        } else {
+            stageMessage = String(format: L("%d 个成功 · %d 个失败"), successCount, failedCount)
+            failureFeedbackCount += 1
+        }
+        if token.isCancelled || cancelRequested {
+            appendLog("批量安装已取消，剩余项目未安装")
+        }
+        appendLog("=== 批量安装完成：成功 \(successCount) 个，失败 \(failedCount) 个 ===")
     }
 
     /// Global 0...1 span owned by each stage, so the progress bar runs
@@ -469,30 +726,37 @@ final class InstallViewModel: ObservableObject {
     /// Text shown under a completed stage (never the last "正在…" message).
     private func completionText(for stage: InstallStage) -> String {
         switch stage {
-        case .prepare: return "设备连接完成"
-        case .authorize: return "授权同步完成"
-        case .repackage: return "IPA 已准备"
-        case .upload: return "上传完成"
-        case .install: return "安装完成"
-        case .finished: return "完成"
+        case .prepare: return L("设备连接完成")
+        case .authorize: return L("授权同步完成")
+        case .repackage: return L("IPA 已准备")
+        case .upload: return L("上传完成")
+        case .install: return L("安装完成")
+        case .finished: return L("完成")
         }
     }
 
     /// Safety net for an engine return without a final `.finished` event.
     private func finishRun(runID: Int, token: CancelToken) {
         guard runID == activeRunID, isInstalling, !receivedFinished else { return }
+        if batchTotal > 1 {
+            if let continuation = batchContinuation {
+                batchContinuation = nil
+                continuation.resume()
+            }
+            return
+        }
         isInstalling = false
         currentCancel = nil
         if token.isCancelled || cancelRequested {
-            installError = "已取消安装"
+            installError = L("已取消安装")
         } else {
-            installError = "安装未完成，请查看日志了解详情。"
+            installError = L("安装未完成，请查看日志了解详情。")
         }
         failureFeedbackCount += 1
         appendLog("=== 安装结束：\(installError ?? "") ===")
     }
 
-    private func makeConfiguration() -> InstallEngine.Configuration? {
+    private func makeConfiguration(skipAuthorization: Bool = false) -> InstallEngine.Configuration? {
         guard let data = pairingData, let kind = pairingKind else { return nil }
         let defaults = UserDefaults.standard
         let rawIP = (defaults.string(forKey: "peerIP") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
@@ -503,7 +767,8 @@ final class InstallViewModel: ObservableObject {
             pairingKind: kind,
             peerIP: rawIP.isEmpty ? "10.7.0.1" : rawIP,
             lockdownPort: UInt16(rawLockdown) ?? 62078,
-            remotePairingPort: UInt16(rawRemote) ?? 49152
+            remotePairingPort: UInt16(rawRemote) ?? 49152,
+            skipAuthorization: skipAuthorization
         )
     }
 

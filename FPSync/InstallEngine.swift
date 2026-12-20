@@ -10,7 +10,7 @@ enum InstallSource: Equatable {
         switch self {
         case .localDevVPN: return "LocalDevVPN"
         case .ipaFile(let url): return url.deletingPathExtension().lastPathComponent
-        case .reauthorize: return "设备授权"
+        case .reauthorize: return L("设备授权")
         }
     }
 }
@@ -28,12 +28,12 @@ enum InstallStage: Int, CaseIterable, Identifiable {
 
     var title: String {
         switch self {
-        case .prepare: return "连接设备"
-        case .authorize: return "授权同步"
-        case .repackage: return "处理 IPA"
-        case .upload: return "上传安装包"
-        case .install: return "安装应用"
-        case .finished: return "完成"
+        case .prepare: return L("连接设备")
+        case .authorize: return L("授权同步")
+        case .repackage: return L("处理 IPA")
+        case .upload: return L("上传安装包")
+        case .install: return L("安装应用")
+        case .finished: return L("完成")
         }
     }
 
@@ -71,6 +71,7 @@ enum InstallEngine {
         let peerIP: String
         let lockdownPort: UInt16
         let remotePairingPort: UInt16
+        var skipAuthorization: Bool = false
     }
 
     /// Name of the IPA bundled with the app (added as a bundle resource).

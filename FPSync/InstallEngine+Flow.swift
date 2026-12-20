@@ -44,7 +44,7 @@ extension InstallEngine {
         }
         func checkCancelled() throws {
             if cancelToken.isCancelled {
-                throw InstallFailure(message: "已取消")
+                throw InstallFailure(message: L("已取消"))
             }
         }
         func finishFailure(_ error: Error) {
@@ -72,7 +72,7 @@ extension InstallEngine {
             guard let pairingFile else { throw InstallFailure(message: "配对文件句柄为空") }
             defer { rp_pairing_file_free(pairingFile) }
 
-            stageEvent(.prepare, "正在建立配对隧道…")
+            stageEvent(.prepare, L("正在建立配对隧道…"))
             log("配对方式=远程配对 peer=\(configuration.peerIP) remotePairingPort=\(configuration.remotePairingPort)")
 
             var adapter: OpaquePointer? = nil
@@ -96,7 +96,7 @@ extension InstallEngine {
             onEvent(.progress(0.5))
 
             // Device info via RSD lockdown.
-            stageEvent(.prepare, "正在读取设备信息…")
+            stageEvent(.prepare, L("正在读取设备信息…"))
             let info = try readDeviceInfo(adapter: adapter, handshake: handshake, log: log)
             guard let udid = info.udid, !udid.isEmpty else {
                 throw InstallFailure(message: "没有读到设备 UDID")
@@ -118,84 +118,31 @@ extension InstallEngine {
             defer { afc_client_free(afc) }
 
             // MARK: - Authorize
-            stageEvent(.authorize, "正在向 3u 验证设备…")
-            let threeU = ThreeUClient()
-            let step2 = try threeU.step2(udid: udid, log: log)
-            log(String(format: "step2 通过：value=0x%08x Grappa %d 字节", step2.value, step2.grappa.count))
-            onEvent(.progress(0.25))
-            try checkCancelled()
-
-            guard let atcPort = rsdServicePort(handshake: handshake,
-                                               name: "com.apple.atc.shim.remote", log: log) else {
-                throw InstallFailure(message: "RSD 没有公布 com.apple.atc.shim.remote")
+            let skipAuth = source != .reauthorize && configuration.skipAuthorization
+            if skipAuth {
+                stageEvent(.authorize, L("使用已保存的设备授权"))
+                log("已授权，跳过 step2 / ATC / step3 在线认证")
+                onEvent(.progress(1.0))
+                try checkCancelled()
+            } else {
+                try performAuthorization(adapter: adapter, handshake: handshake, afc: afc,
+                                         udid: udid, fpCert: fpCert, fpDeviceType: fpDeviceType,
+                                         keyTypeSupport: keyTypeSupport, cancelToken: cancelToken,
+                                         announceProgress: true, stageEvent: stageEvent,
+                                         log: log, onEvent: onEvent)
+                try checkCancelled()
             }
-            var atcStreamRaw: OpaquePointer? = nil
-            if let err = adapter_connect(adapter, atcPort, &atcStreamRaw) {
-                throw ffiFailure(err)
-            }
-            guard let atcStream = atcStreamRaw else { throw InstallFailure(message: "ATC 流句柄为空") }
-            defer { if let atcStreamRaw { idevice_stream_free(atcStreamRaw) } }
-
-            let atcConnection = AtcConnection(adapterStream: atcStream, log: log)
-            let atcResult = AtcHandshake.run(connection: atcConnection, grappa: step2.grappa,
-                                             timeout: 30, cancelToken: cancelToken,
-                                             rsdCheckinLabel: "3uFPSync", log: log)
-            let outcome: AtcHandshake.Outcome
-            switch atcResult {
-            case .success(let value): outcome = value
-            case .failure(let failure): throw InstallFailure(message: failure.message)
-            }
-            guard let readyGrappa = outcome.readyGrappa, !readyGrappa.isEmpty else {
-                throw InstallFailure(message: "ReadyForSync 里没有 DeviceInfo.Grappa")
-            }
-            log("ReadyForSync 完成，DeviceInfo.Grappa=\(readyGrappa.count) 字节")
-            onEvent(.progress(0.5))
-            try checkCancelled()
-
-            let rq = try AfcIO.readFile(client: afc, path: "/AirFair/sync/afsync.rq")
-            let rqSig = try AfcIO.readFile(client: afc, path: "/AirFair/sync/afsync.rq.sig")
-            log("读取 afsync.rq=\(rq.count) 字节，afsync.rq.sig=\(rqSig.count) 字节")
-            onEvent(.progress(0.65))
-
-            stageEvent(.authorize, "正在提交 step3 授权…")
-            let step3 = try threeU.step3(deviceType: fpDeviceType, keyTypeSupport: keyTypeSupport,
-                                         step2Value: step2.value, udid: udid,
-                                         certificate: fpCert, readyGrappa: readyGrappa,
-                                         rq: rq, rqSig: rqSig, log: log)
-            if !step3.crcMatches { log("警告：step3 响应 CRC 不匹配（继续）") }
-            log("step3 通过：afsync.rs=\(step3.rs.count) 字节，afsync.rs.sig=\(step3.rsSig.count) 字节")
-            onEvent(.progress(0.8))
-
-            try AfcIO.writeFile(client: afc, path: "/AirFair/sync/afsync.rs", data: step3.rs)
-            try AfcIO.writeFile(client: afc, path: "/AirFair/sync/afsync.rs.sig", data: step3.rsSig)
-            log("已写入 /AirFair/sync/afsync.rs 与 .sig")
-
-            switch AtcHandshake.finishSync(connection: atcConnection, cancelToken: cancelToken, log: log) {
-            case .success:
-                log("FinishedSyncingMetadata 已发送")
-            case .failure(let failure):
-                throw InstallFailure(message: failure.message)
-            }
-            log("授权同步完成" + (step3.numbers.isEmpty ? ""
-                : "（auth numbers: \(String(decoding: step3.numbers, as: UTF8.self))）"))
-            onEvent(.progress(1.0))
-            onEvent(.authorized(udid: udid))
-            // Close ATC before installing (upstream does the same): the device
-            // commits the AirFair keybag entry when the sync session ends.
-            idevice_stream_free(atcStream)
-            atcStreamRaw = nil
-            try checkCancelled()
 
             // MARK: - Reauthorize / Repackage
             if case .reauthorize = source {
-                stageEvent(.finished, "授权已重新写入")
+                stageEvent(.finished, L("授权已重新写入"))
                 log("重新授权完成（未安装任何应用）")
-                onEvent(.finished(InstallReport(appName: "设备授权", bundleIdentifier: nil,
-                                                installed: true, message: "设备授权已重新写入")))
+                onEvent(.finished(InstallReport(appName: L("设备授权"), bundleIdentifier: nil,
+                                                installed: true, message: L("设备授权已重新写入"))))
                 return
             }
 
-            stageEvent(.repackage, "正在准备 IPA…")
+            stageEvent(.repackage, L("正在准备 IPA…"))
             let workDir = FileManager.default.temporaryDirectory
                 .appendingPathComponent("3uFPSync-\(UUID().uuidString)", isDirectory: true)
             try FileManager.default.createDirectory(at: workDir, withIntermediateDirectories: true)
@@ -217,13 +164,13 @@ extension InstallEngine {
             case .reauthorize:
                 throw InstallFailure(message: "重新授权流程不应进入 IPA 处理阶段")
             case .ipaFile(let url):
-                stageEvent(.repackage, "正在读取 IPA 文件…")
+                stageEvent(.repackage, L("正在读取 IPA 文件…"))
                 let scoped = url.startAccessingSecurityScopedResource()
                 defer { if scoped { url.stopAccessingSecurityScopedResource() } }
                 let inputCopy = workDir.appendingPathComponent("input.ipa")
                 try FileManager.default.copyItem(at: url, to: inputCopy)
                 let output = workDir.appendingPathComponent("personalized.ipa")
-                stageEvent(.repackage, "正在检查并重新个性化 SINF…")
+                stageEvent(.repackage, L("正在检查并重新个性化 SINF…"))
                 let result = try IPAPersonalizer.personalize(ipaURL: inputCopy,
                                                              outputURL: output, log: log)
                 ipaToInstall = output
@@ -236,7 +183,7 @@ extension InstallEngine {
             try checkCancelled()
 
             // MARK: - Upload
-            stageEvent(.upload, "正在上传安装包…")
+            stageEvent(.upload, L("正在上传安装包…"))
             AfcIO.makeDirectory(client: afc, path: "/PublicStaging")
             let remotePath = "/PublicStaging/fpsync-\(UUID().uuidString).ipa"
             defer { AfcIO.remove(client: afc, path: remotePath) }
@@ -271,28 +218,137 @@ extension InstallEngine {
             try checkCancelled()
 
             // MARK: - Install
-            stageEvent(.install, "正在安装…")
-            let skipped = try installPackageRaw(adapter: adapter, handshake: handshake,
-                                                remotePath: remotePath, bundleIdentifier: bundleID,
-                                                cancelToken: cancelToken, log: log,
-                                                onProgress: { onEvent(.progress($0)) })
+            stageEvent(.install, L("正在安装…"))
+            func runInstall() throws -> Bool {
+                try installPackageRaw(adapter: adapter, handshake: handshake,
+                                      remotePath: remotePath, bundleIdentifier: bundleID,
+                                      cancelToken: cancelToken, log: log,
+                                      onProgress: { onEvent(.progress($0)) })
+            }
+            var skipped = false
+            do {
+                skipped = try runInstall()
+            } catch let failure as InstallFailure where skipAuth && isKeybagMismatch(failure.message) {
+                log("安装提示 keybag 授权不匹配，回退完整授权同步后重试")
+                stageEvent(.install, L("授权失效，正在重新授权并重试…"))
+                try performAuthorization(adapter: adapter, handshake: handshake, afc: afc,
+                                         udid: udid, fpCert: fpCert, fpDeviceType: fpDeviceType,
+                                         keyTypeSupport: keyTypeSupport, cancelToken: cancelToken,
+                                         announceProgress: false, stageEvent: stageEvent,
+                                         log: log, onEvent: onEvent)
+                try checkCancelled()
+                stageEvent(.install, L("正在安装…"))
+                skipped = try runInstall()
+            }
             if skipped {
                 log("设备上已安装 \(appName)，跳过重复安装")
             } else {
                 log("installd 安装完成")
             }
 
-            stageEvent(.finished, skipped ? "已安装" : "安装完成")
+            stageEvent(.finished, skipped ? L("已安装") : L("安装完成"))
             onEvent(.finished(InstallReport(appName: appName, bundleIdentifier: bundleID,
                                             installed: true,
-                                            message: skipped ? "\(appName) 已安装，已跳过重复安装"
-                                                             : "\(appName) 已安装")))
+                                            message: skipped
+                                                ? String(format: L("%@ 已安装，已跳过重复安装"), appName)
+                                                : String(format: L("%@ 已安装"), appName))))
         } catch {
-            if !(error is InstallFailure) || (error as? InstallFailure)?.message != "已取消" {
+            if !(error is InstallFailure) || (error as? InstallFailure)?.message != L("已取消") {
                 log("阶段 \(stage.rawValue) 出错：\(error.localizedDescription)")
             }
             finishFailure(error)
         }
+    }
+
+    // MARK: - Authorization
+
+    /// Runs the 3u AirFair sync (step2 → ATC → step3 → FinishedSyncingMetadata)
+    /// and writes the device keybag authorization. `announceProgress` is false
+    /// when retrying from inside the install stage after a stale-keybag error.
+    private static func performAuthorization(adapter: OpaquePointer, handshake: OpaquePointer,
+                                             afc: OpaquePointer, udid: String,
+                                             fpCert: Data, fpDeviceType: UInt32,
+                                             keyTypeSupport: UInt32, cancelToken: CancelToken,
+                                             announceProgress: Bool,
+                                             stageEvent: (InstallStage, String) -> Void,
+                                             log: (String) -> Void,
+                                             onEvent: (InstallEvent) -> Void) throws {
+        func checkCancelled() throws {
+            if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+        }
+        func progress(_ value: Double) {
+            if announceProgress { onEvent(.progress(value)) }
+        }
+        if announceProgress { stageEvent(.authorize, L("正在向 3u 验证设备…")) }
+        let threeU = ThreeUClient()
+        let step2 = try threeU.step2(udid: udid, log: log)
+        log(String(format: "step2 通过：value=0x%08x Grappa %d 字节", step2.value, step2.grappa.count))
+        progress(0.25)
+        try checkCancelled()
+
+        guard let atcPort = rsdServicePort(handshake: handshake,
+                                           name: "com.apple.atc.shim.remote", log: log) else {
+            throw InstallFailure(message: "RSD 没有公布 com.apple.atc.shim.remote")
+        }
+        var atcStreamRaw: OpaquePointer? = nil
+        if let err = adapter_connect(adapter, atcPort, &atcStreamRaw) {
+            throw ffiFailure(err)
+        }
+        guard let atcStream = atcStreamRaw else { throw InstallFailure(message: "ATC 流句柄为空") }
+        defer { if let atcStreamRaw { idevice_stream_free(atcStreamRaw) } }
+
+        let atcConnection = AtcConnection(adapterStream: atcStream, log: log)
+        let atcResult = AtcHandshake.run(connection: atcConnection, grappa: step2.grappa,
+                                         timeout: 30, cancelToken: cancelToken,
+                                         rsdCheckinLabel: "3uFPSync", log: log)
+        let outcome: AtcHandshake.Outcome
+        switch atcResult {
+        case .success(let value): outcome = value
+        case .failure(let failure): throw InstallFailure(message: failure.message)
+        }
+        guard let readyGrappa = outcome.readyGrappa, !readyGrappa.isEmpty else {
+            throw InstallFailure(message: "ReadyForSync 里没有 DeviceInfo.Grappa")
+        }
+        log("ReadyForSync 完成，DeviceInfo.Grappa=\(readyGrappa.count) 字节")
+        progress(0.5)
+        try checkCancelled()
+
+        let rq = try AfcIO.readFile(client: afc, path: "/AirFair/sync/afsync.rq")
+        let rqSig = try AfcIO.readFile(client: afc, path: "/AirFair/sync/afsync.rq.sig")
+        log("读取 afsync.rq=\(rq.count) 字节，afsync.rq.sig=\(rqSig.count) 字节")
+        progress(0.65)
+
+        if announceProgress { stageEvent(.authorize, L("正在提交 step3 授权…")) }
+        let step3 = try threeU.step3(deviceType: fpDeviceType, keyTypeSupport: keyTypeSupport,
+                                     step2Value: step2.value, udid: udid,
+                                     certificate: fpCert, readyGrappa: readyGrappa,
+                                     rq: rq, rqSig: rqSig, log: log)
+        if !step3.crcMatches { log("警告：step3 响应 CRC 不匹配（继续）") }
+        log("step3 通过：afsync.rs=\(step3.rs.count) 字节，afsync.rs.sig=\(step3.rsSig.count) 字节")
+        progress(0.8)
+
+        try AfcIO.writeFile(client: afc, path: "/AirFair/sync/afsync.rs", data: step3.rs)
+        try AfcIO.writeFile(client: afc, path: "/AirFair/sync/afsync.rs.sig", data: step3.rsSig)
+        log("已写入 /AirFair/sync/afsync.rs 与 .sig")
+
+        switch AtcHandshake.finishSync(connection: atcConnection, cancelToken: cancelToken, log: log) {
+        case .success:
+            log("FinishedSyncingMetadata 已发送")
+        case .failure(let failure):
+            throw InstallFailure(message: failure.message)
+        }
+        log("授权同步完成" + (step3.numbers.isEmpty ? ""
+            : "（auth numbers: \(String(decoding: step3.numbers, as: UTF8.self))）"))
+        progress(1.0)
+        onEvent(.authorized(udid: udid))
+        idevice_stream_free(atcStream)
+        atcStreamRaw = nil
+    }
+
+    private static func isKeybagMismatch(_ message: String) -> Bool {
+        let lower = message.lowercased()
+        return lower.contains("keybag") || lower.contains("matching key")
+            || lower.contains("fairplay") || lower.contains("e8008018")
     }
 
     // MARK: - Raw InstallationProxy
@@ -349,13 +405,13 @@ extension InstallEngine {
 
         func readReply(deadline: TimeInterval) throws -> [String: Any] {
             while true {
-                if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+                if cancelToken.isCancelled { throw InstallFailure(message: L("已取消")) }
                 if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
                     throw InstallFailure(message: "等待 installd 回复超时")
                 }
                 switch connection.nextBigEndianFrame() {
                 case .failure(let message):
-                    if cancelToken.isCancelled { throw InstallFailure(message: "已取消") }
+                    if cancelToken.isCancelled { throw InstallFailure(message: L("已取消")) }
                     if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
                         throw InstallFailure(message: "等待 installd 回复超时")
                     }

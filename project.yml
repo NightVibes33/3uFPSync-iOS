@@ -39,6 +39,8 @@ targets:
         embed: true
       - target: FPSyncTunnel
         embed: true
+      - target: FPSyncShare
+        embed: true
     settings:
       base:
         PRODUCT_BUNDLE_IDENTIFIER: com.sociart.fpsync
@@ -71,6 +73,28 @@ targets:
         PRODUCT_NAME: FPSyncWidgets
         INFOPLIST_FILE: FPSyncWidgets/Info.plist
         GENERATE_INFOPLIST_FILE: NO
+        ENABLE_USER_SCRIPT_SANDBOXING: YES
+        LD_RUNPATH_SEARCH_PATHS: "@executable_path/Frameworks @executable_path/../../Frameworks"
+        SKIP_INSTALL: YES
+
+  # Share extension: receives .ipa files shared from other apps and copies
+  # them into the App Group library for the main app.
+  FPSyncShare:
+    type: app-extension
+    platform: iOS
+    sources:
+      - path: FPSyncShare
+      - path: Shared/ImportedIPAStore.swift
+    dependencies:
+      - sdk: UIKit.framework
+      - sdk: UniformTypeIdentifiers.framework
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: com.sociart.fpsync.share
+        PRODUCT_NAME: FPSyncShare
+        INFOPLIST_FILE: FPSyncShare/Info.plist
+        GENERATE_INFOPLIST_FILE: NO
+        CODE_SIGN_ENTITLEMENTS: Support/FPSyncShare.entitlements
         ENABLE_USER_SCRIPT_SANDBOXING: YES
         LD_RUNPATH_SEARCH_PATHS: "@executable_path/Frameworks @executable_path/../../Frameworks"
         SKIP_INSTALL: YES
