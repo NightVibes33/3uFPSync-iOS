@@ -21,9 +21,9 @@ enum AfcIO {
         if let err = path.withCString({ afc_file_open(client, $0, AfcRdOnly, &file) }) {
             let detail = describe(err)
             idevice_error_free(err)
-            throw Failure(message: "打开 \(path) 失败：\(detail)")
+            throw Failure(message: String(format: L("打开 %@ 失败：%@"), String(path), String(detail)))
         }
-        guard let file else { throw Failure(message: "AFC 文件句柄为空：\(path)") }
+        guard let file else { throw Failure(message: String(format: L("AFC 文件句柄为空：%@"), String(path))) }
         defer { if let err = afc_file_close(file) { idevice_error_free(err) } }
 
         var dataPtr: UnsafeMutablePointer<UInt8>? = nil
@@ -31,7 +31,7 @@ enum AfcIO {
         if let err = afc_file_read_entire(file, &dataPtr, &length) {
             let detail = describe(err)
             idevice_error_free(err)
-            throw Failure(message: "读取 \(path) 失败：\(detail)")
+            throw Failure(message: String(format: L("读取 %@ 失败：%@"), String(path), String(detail)))
         }
         guard let dataPtr, length > 0 else {
             return Data()
@@ -46,9 +46,9 @@ enum AfcIO {
         if let err = path.withCString({ afc_file_open(client, $0, AfcWrOnly, &file) }) {
             let detail = describe(err)
             idevice_error_free(err)
-            throw Failure(message: "打开 \(path) 写入失败：\(detail)")
+            throw Failure(message: String(format: L("打开 %@ 写入失败：%@"), String(path), String(detail)))
         }
-        guard let file else { throw Failure(message: "AFC 文件句柄为空：\(path)") }
+        guard let file else { throw Failure(message: String(format: L("AFC 文件句柄为空：%@"), String(path))) }
         defer { if let err = afc_file_close(file) { idevice_error_free(err) } }
 
         try data.withUnsafeBytes { raw in
@@ -59,7 +59,7 @@ enum AfcIO {
                 if let err = afc_file_write(file, base + offset, chunk) {
                     let detail = describe(err)
                     idevice_error_free(err)
-                    throw Failure(message: "写入 \(path) 失败：\(detail)")
+                    throw Failure(message: String(format: L("写入 %@ 失败：%@"), String(path), String(detail)))
                 }
                 offset += chunk
             }
@@ -80,9 +80,9 @@ enum AfcIO {
         if let err = path.withCString({ afc_file_open(client, $0, AfcWrOnly, &file) }) {
             let detail = describe(err)
             idevice_error_free(err)
-            throw Failure(message: "打开 \(path) 写入失败：\(detail)")
+            throw Failure(message: String(format: L("打开 %@ 写入失败：%@"), String(path), String(detail)))
         }
-        guard let file else { throw Failure(message: "AFC 文件句柄为空：\(path)") }
+        guard let file else { throw Failure(message: String(format: L("AFC 文件句柄为空：%@"), String(path))) }
         return WriteHandle(file: file, path: path)
     }
 
@@ -95,7 +95,7 @@ enum AfcIO {
                 if let err = afc_file_write(handle.file, base + offset, chunk) {
                     let detail = describe(err)
                     idevice_error_free(err)
-                    throw Failure(message: "写入 \(handle.path) 失败：\(detail)")
+                    throw Failure(message: String(format: L("写入 %@ 失败：%@"), String(handle.path), String(detail)))
                 }
                 offset += chunk
             }

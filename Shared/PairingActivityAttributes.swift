@@ -13,4 +13,7 @@ struct PairingActivityAttributes: ActivityAttributes {
     }
 
     var hostName: String
+    /// Localized in the app process so the activity follows the in-app
+    /// language override, which the widget extension cannot read.
+    var title: String
 }

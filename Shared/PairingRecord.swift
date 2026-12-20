@@ -3,6 +3,14 @@ import Foundation
 enum PairingKind: String {
     case rppairing = "远程配对"
     case lockdown = "传统配对"
+
+    /// Localized display name; `rawValue` stays the zh-Hans source string.
+    var displayName: String {
+        switch self {
+        case .rppairing: return L("远程配对")
+        case .lockdown: return L("传统配对")
+        }
+    }
 }
 
 /// Recognises pairing files from their plist keys. Kept Foundation-only so it

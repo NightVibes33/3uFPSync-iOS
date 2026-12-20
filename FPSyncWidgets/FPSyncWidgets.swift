@@ -19,7 +19,7 @@ struct PairingLiveActivity: Widget {
                     .font(.title3)
                     .foregroundStyle(Color(red: 0.0, green: 0.55, blue: 0.50))
                 VStack(alignment: .leading, spacing: 2) {
-                    Text("无线配对 · \(context.attributes.hostName)")
+                    Text("\(context.attributes.title) · \(context.attributes.hostName)")
                         .font(.subheadline.weight(.semibold))
                     Text(context.state.status)
                         .font(.footnote)
@@ -36,7 +36,7 @@ struct PairingLiveActivity: Widget {
         } dynamicIsland: { context in
             DynamicIsland {
                 DynamicIslandExpandedRegion(.leading) {
-                    Label("无线配对", systemImage: "wifi")
+                    Label(context.attributes.title, systemImage: "wifi")
                         .font(.subheadline.weight(.semibold))
                 }
                 DynamicIslandExpandedRegion(.trailing) {

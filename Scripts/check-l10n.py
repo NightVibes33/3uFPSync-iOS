@@ -7,7 +7,7 @@ import re
 import sys
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
-L10N = os.path.join(ROOT, "FPSync", "L10n.swift")
+L10N = os.path.join(ROOT, "Shared", "L10n.swift")
 
 
 def unescape(value: str) -> str:
@@ -17,7 +17,8 @@ def unescape(value: str) -> str:
 
 def swift_sources():
     files = []
-    for pattern in ("FPSync/**/*.swift", "Shared/**/*.swift"):
+    for pattern in ("FPSync/**/*.swift", "Shared/**/*.swift",
+                    "FPSyncWidgets/**/*.swift", "FPSyncTunnel/**/*.swift"):
         files.extend(glob.glob(os.path.join(ROOT, pattern), recursive=True))
     return sorted(f for f in files if os.path.abspath(f) != os.path.abspath(L10N))
 
@@ -86,7 +87,7 @@ def main() -> int:
         print("L10n check failed:")
         for problem in problems:
             print("  -", problem)
-        print(f"\n{len(problems)} problem(s). Add translations to FPSync/L10n.swift.")
+        print(f"\n{len(problems)} problem(s). Add translations to Shared/L10n.swift.")
         return 1
     print(f"L10n check passed: {len(keys)} keys × {len(required_languages)} languages")
     return 0

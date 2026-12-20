@@ -44,18 +44,18 @@ final class ThreeUClient {
 
     func step2(udid: String, log: @escaping (String) -> Void) throws -> Step2Result {
         guard let hex = ThreeUPack.normalizedUDIDHex(udid) else {
-            throw Failure(message: "UDID 不是十六进制：\(udid)")
+            throw Failure(message: String(format: L("UDID 不是十六进制：%@"), String(udid)))
         }
         let region = ThreeUPack.step2Region(udidHex: hex)
         let body = ThreeUPack.makePack(region: region, kind: ThreeUPack.step2RequestKind)
-        log("3u step2 POST \(Self.endpoint.absoluteString) udid=\(ThreeUPack.maskedUDID(hex)) body=\(body.count) 字节")
+        log(String(format: L("3u step2 POST %@ udid=%@ body=%d 字节"), String(Self.endpoint.absoluteString), String(ThreeUPack.maskedUDID(hex)), Int(body.count)))
 
         let response = try post(body: body, label: "step2", log: log)
         let result = try ThreeUPack.parseStep2Response(response)
         if !result.crcMatches {
-            log("3u step2 WARN CRC 不匹配（继续解析）")
+            log(L("3u step2 WARN CRC 不匹配（继续解析）"))
         }
-        log(String(format: "step2 响应值=0x%08x grappa=%ld 字节 ", result.value, result.grappa.count)
+        log(String(format: L("step2 响应值=0x%08x grappa=%ld 字节 "), result.value, result.grappa.count)
             + Self.hexPrefix(result.grappa))
         return result
     }
@@ -89,18 +89,16 @@ final class ThreeUClient {
             rq: rq,
             rqSig: rqSig)
         let body = ThreeUPack.makePack(region: region, kind: ThreeUPack.step3RequestKind)
-        log("3u step3 POST \(Self.endpoint.absoluteString) "
-            + String(format: "type=%u key=%u step2=0x%08x", deviceType, keyTypeSupport, step2Value)
-            + " cert=\(certificate.count) readyGrappa=\(readyGrappa.count) "
-            + "rq=\(rq.count) rqSig=\(rqSig.count) body=\(body.count) 字节")
+        log(String(format: L("3u step3 POST %@ type=%u key=%u step2=0x%08x cert=%d readyGrappa=%d rq=%d rqSig=%d body=%d 字节"),
+                   Self.endpoint.absoluteString, deviceType, keyTypeSupport, step2Value,
+                   certificate.count, readyGrappa.count, rq.count, rqSig.count, body.count))
 
         let response = try post(body: body, label: "step3", log: log)
         let result = try ThreeUPack.parseStep3Response(response)
         if !result.crcMatches {
-            log("3u step3 WARN CRC 不匹配（继续解析）")
+            log(L("3u step3 WARN CRC 不匹配（继续解析）"))
         }
-        log("step3 响应 rs=\(result.rs.count) 字节 rs.sig=\(result.rsSig.count) 字节 "
-            + "numbers=\(result.numbers.count) 字节")
+        log(String(format: L("step3 响应 rs=%d 字节 rs.sig=%d 字节 numbers=%d 字节"), Int(result.rs.count), Int(result.rsSig.count), Int(result.numbers.count)))
         return result
     }
 
@@ -175,19 +173,19 @@ final class ThreeUClient {
         task.resume()
         if semaphore.wait(timeout: .now() + 30) == .timedOut {
             task.cancel()
-            throw Failure(message: "\(label) 请求超时")
+            throw Failure(message: String(format: L("%@ 请求超时"), String(label)))
         }
         if let error = box.error {
-            throw Failure(message: "\(label) 网络错误：\(error.localizedDescription)")
+            throw Failure(message: String(format: L("%@ 网络错误：%@"), String(label), String(error.localizedDescription)))
         }
         guard let data = box.data else {
-            throw Failure(message: "\(label) 没有响应数据")
+            throw Failure(message: String(format: L("%@ 没有响应数据"), String(label)))
         }
         for header in box.setCookieHeaders {
             storeCookies(from: header)
         }
         log("\(label) HTTP \(box.status) len=\(data.count)"
-            + (box.setCookieHeaders.isEmpty ? "" : " set-cookie=\(box.setCookieHeaders.count) 条")
+            + (box.setCookieHeaders.isEmpty ? "" : String(format: L(" set-cookie=%d 条"), Int(box.setCookieHeaders.count)))
             + (cookieOrder.isEmpty ? "" : " cookies=[\(cookieOrder.joined(separator: ","))]"))
         guard (200..<300).contains(box.status) else {
             throw Failure(message: "\(label) HTTP \(box.status)")

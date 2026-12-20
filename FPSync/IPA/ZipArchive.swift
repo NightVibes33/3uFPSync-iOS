@@ -54,20 +54,20 @@ final class ZipArchive {
         do {
             attributes = try FileManager.default.attributesOfItem(atPath: url.path)
         } catch {
-            throw IPAPersonalizerError.ioFailed("无法读取文件属性 \(url.path)：\(error.localizedDescription)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法读取文件属性 %@：%@"), String(url.path), String(error.localizedDescription)))
         }
         guard let sizeNumber = attributes[.size] as? NSNumber else {
-            throw IPAPersonalizerError.ioFailed("无法获取文件大小：\(url.path)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法获取文件大小：%@"), String(url.path)))
         }
         let size = sizeNumber.uint64Value
         guard size >= 22 else {
-            throw IPAPersonalizerError.invalidZIP("文件太小，不是有效的 IPA/ZIP")
+            throw IPAPersonalizerError.invalidZIP(L("文件太小，不是有效的 IPA/ZIP"))
         }
         let opened: FileHandle
         do {
             opened = try FileHandle(forReadingFrom: url)
         } catch {
-            throw IPAPersonalizerError.ioFailed("无法打开 \(url.path)：\(error.localizedDescription)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法打开 %@：%@"), String(url.path), String(error.localizedDescription)))
         }
         let parsed: (entries: [Entry], comment: Data, centralDirectoryOffset: UInt64)
         do {
@@ -92,12 +92,12 @@ final class ZipArchive {
     func localHeader(for entry: Entry) throws -> LocalHeader {
         let base = UInt64(entry.localHeaderOffset)
         guard base + 30 <= fileSize else {
-            throw IPAPersonalizerError.invalidZIP("本地文件头越界：\(entry.nameString)")
+            throw IPAPersonalizerError.invalidZIP(String(format: L("本地文件头越界：%@"), String(entry.nameString)))
         }
-        try ZipArchive.seek(handle, base, what: "本地文件头")
-        let fixed = [UInt8](try ZipArchive.readExact(handle, count: 30, what: "本地文件头"))
+        try ZipArchive.seek(handle, base, what: L("本地文件头"))
+        let fixed = [UInt8](try ZipArchive.readExact(handle, count: 30, what: L("本地文件头")))
         guard ZipArchive.u32(fixed, 0) == 0x04034B50 else {
-            throw IPAPersonalizerError.invalidZIP("本地文件头签名错误：\(entry.nameString)")
+            throw IPAPersonalizerError.invalidZIP(String(format: L("本地文件头签名错误：%@"), String(entry.nameString)))
         }
         let versionNeeded = ZipArchive.u16(fixed, 4)
         let flags = ZipArchive.u16(fixed, 6)
@@ -112,24 +112,24 @@ final class ZipArchive {
         }
         let nameLen = Int(ZipArchive.u16(fixed, 26))
         let extraLen = Int(ZipArchive.u16(fixed, 28))
-        let variableBytes = [UInt8](try ZipArchive.readExact(handle, count: nameLen + extraLen, what: "本地文件头名称/扩展"))
+        let variableBytes = [UInt8](try ZipArchive.readExact(handle, count: nameLen + extraLen, what: L("本地文件头名称/扩展")))
         let localName = Data(variableBytes[0..<nameLen])
         let extra = Data(variableBytes[nameLen..<(nameLen + extraLen)])
         guard localName == entry.name else {
-            throw IPAPersonalizerError.invalidZIP("本地文件头与中央目录名称不一致：\(entry.nameString)")
+            throw IPAPersonalizerError.invalidZIP(String(format: L("本地文件头与中央目录名称不一致：%@"), String(entry.nameString)))
         }
         if ZipArchive.hasZip64Extra(extra) {
             throw IPAPersonalizerError.zip64Unsupported
         }
         if flags & 0x0001 != 0 {
-            throw IPAPersonalizerError.unsupported("不支持加密的 ZIP 条目：\(entry.nameString)")
+            throw IPAPersonalizerError.unsupported(String(format: L("不支持加密的 ZIP 条目：%@"), String(entry.nameString)))
         }
         guard method == entry.method else {
-            throw IPAPersonalizerError.invalidZIP("本地文件头与中央目录压缩方式不一致：\(entry.nameString)")
+            throw IPAPersonalizerError.invalidZIP(String(format: L("本地文件头与中央目录压缩方式不一致：%@"), String(entry.nameString)))
         }
         let dataOffset = base + 30 + UInt64(nameLen) + UInt64(extraLen)
         guard dataOffset + UInt64(entry.compressedSize) <= centralDirectoryOffset else {
-            throw IPAPersonalizerError.invalidZIP("条目数据越界：\(entry.nameString)")
+            throw IPAPersonalizerError.invalidZIP(String(format: L("条目数据越界：%@"), String(entry.nameString)))
         }
         return LocalHeader(
             versionNeeded: versionNeeded,
@@ -146,7 +146,7 @@ final class ZipArchive {
     func readEntryPayload(index: Int, maxBytes: Int) throws -> Data {
         let entry = entries[index]
         guard Int(entry.uncompressedSize) <= maxBytes, Int(entry.compressedSize) <= maxBytes else {
-            throw IPAPersonalizerError.unsupported("条目过大（压缩 \(entry.compressedSize) / 原始 \(entry.uncompressedSize) 字节）：\(entry.nameString)")
+            throw IPAPersonalizerError.unsupported(String(format: L("条目过大（压缩 %d / 原始 %d 字节）：%@"), Int(entry.compressedSize), Int(entry.uncompressedSize), String(entry.nameString)))
         }
         let local = try localHeader(for: entry)
         try ZipArchive.seek(handle, local.dataOffset, what: entry.nameString)
@@ -163,7 +163,7 @@ final class ZipArchive {
             outHandle = try FileHandle(forWritingTo: tempURL)
         } catch {
             try? FileManager.default.removeItem(at: tempURL)
-            throw IPAPersonalizerError.ioFailed("无法打开临时文件：\(error.localizedDescription)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法打开临时文件：%@"), String(error.localizedDescription)))
         }
 
         do {
@@ -255,7 +255,7 @@ final class ZipArchive {
                 guard entry.name.count <= Int(UInt16.max),
                       entry.extra.count <= Int(UInt16.max),
                       entry.comment.count <= Int(UInt16.max) else {
-                    throw IPAPersonalizerError.unsupported("条目名称、扩展字段或注释过长：\(entry.nameString)")
+                    throw IPAPersonalizerError.unsupported(String(format: L("条目名称、扩展字段或注释过长：%@"), String(entry.nameString)))
                 }
                 appendU32(&centralDirectory, 0x02014B50)
                 appendU16(&centralDirectory, entry.versionMadeBy)
@@ -289,7 +289,7 @@ final class ZipArchive {
             }
             let comment = archive.archiveComment
             guard comment.count <= Int(UInt16.max) else {
-                throw IPAPersonalizerError.unsupported("ZIP 注释过长")
+                throw IPAPersonalizerError.unsupported(L("ZIP 注释过长"))
             }
             var eocd = Data()
             appendU32(&eocd, 0x06054B50)
@@ -305,7 +305,7 @@ final class ZipArchive {
 
             try outHandle.close()
             try replaceOutput(tempURL: tempURL, outputURL: outputURL)
-            log("已重写 ZIP：\(written.count) 个条目")
+            log(String(format: L("已重写 ZIP：%d 个条目"), Int(written.count)))
         } catch {
             try? outHandle.close()
             try? FileManager.default.removeItem(at: tempURL)
@@ -334,7 +334,7 @@ final class ZipArchive {
             }
         }
         guard let pos = eocdPosition else {
-            throw IPAPersonalizerError.invalidZIP("找不到有效的 EOCD 记录")
+            throw IPAPersonalizerError.invalidZIP(L("找不到有效的 EOCD 记录"))
         }
         let diskNumber = u16(tail, pos + 4)
         let centralDirectoryDisk = u16(tail, pos + 6)
@@ -347,19 +347,19 @@ final class ZipArchive {
             throw IPAPersonalizerError.zip64Unsupported
         }
         if diskNumber != 0 || centralDirectoryDisk != 0 || entriesOnDisk != totalEntries {
-            throw IPAPersonalizerError.invalidZIP("不支持分卷 ZIP")
+            throw IPAPersonalizerError.invalidZIP(L("不支持分卷 ZIP"))
         }
         let eocdOffset = fileSize - UInt64(tailLength) + UInt64(pos)
         guard UInt64(centralDirectoryOffsetRaw) + UInt64(centralDirectorySize) <= eocdOffset else {
-            throw IPAPersonalizerError.invalidZIP("中央目录越界")
+            throw IPAPersonalizerError.invalidZIP(L("中央目录越界"))
         }
         guard centralDirectorySize <= 128 * 1024 * 1024 else {
-            throw IPAPersonalizerError.unsupported("中央目录过大（\(centralDirectorySize) 字节）")
+            throw IPAPersonalizerError.unsupported(String(format: L("中央目录过大（%d 字节）"), Int(centralDirectorySize)))
         }
         let archiveComment = Data(tail[(pos + 22)..<tail.count])
 
-        try seek(handle, UInt64(centralDirectoryOffsetRaw), what: "中央目录")
-        let cd = [UInt8](try readExact(handle, count: Int(centralDirectorySize), what: "中央目录"))
+        try seek(handle, UInt64(centralDirectoryOffsetRaw), what: L("中央目录"))
+        let cd = [UInt8](try readExact(handle, count: Int(centralDirectorySize), what: L("中央目录")))
 
         var entries: [Entry] = []
         entries.reserveCapacity(Int(totalEntries))
@@ -367,10 +367,10 @@ final class ZipArchive {
         var offset = 0
         for _ in 0..<Int(totalEntries) {
             guard offset + 46 <= cd.count else {
-                throw IPAPersonalizerError.invalidZIP("中央目录条目被截断")
+                throw IPAPersonalizerError.invalidZIP(L("中央目录条目被截断"))
             }
             guard u32(cd, offset) == 0x02014B50 else {
-                throw IPAPersonalizerError.invalidZIP("中央目录条目签名错误")
+                throw IPAPersonalizerError.invalidZIP(L("中央目录条目签名错误"))
             }
             let versionMadeBy = u16(cd, offset + 4)
             let versionNeeded = u16(cd, offset + 6)
@@ -394,11 +394,11 @@ final class ZipArchive {
                 throw IPAPersonalizerError.zip64Unsupported
             }
             if diskStart != 0 {
-                throw IPAPersonalizerError.invalidZIP("不支持分卷 ZIP")
+                throw IPAPersonalizerError.invalidZIP(L("不支持分卷 ZIP"))
             }
             let entryEnd = offset + 46 + nameLength + extraLength + commentLength
             guard entryEnd <= cd.count else {
-                throw IPAPersonalizerError.invalidZIP("中央目录条目长度越界")
+                throw IPAPersonalizerError.invalidZIP(L("中央目录条目长度越界"))
             }
             let name = Data(cd[(offset + 46)..<(offset + 46 + nameLength)])
             let extra = Data(cd[(offset + 46 + nameLength)..<(offset + 46 + nameLength + extraLength)])
@@ -410,7 +410,7 @@ final class ZipArchive {
             }
             let nameString = String(decoding: name, as: UTF8.self)
             if flags & 0x0001 != 0 {
-                throw IPAPersonalizerError.unsupported("不支持加密的 ZIP 条目：\(nameString)")
+                throw IPAPersonalizerError.unsupported(String(format: L("不支持加密的 ZIP 条目：%@"), String(nameString)))
             }
             try validateName(name, nameString: nameString)
             guard seenNames.insert(name).inserted else {
@@ -436,7 +436,7 @@ final class ZipArchive {
             ))
         }
         guard offset == cd.count else {
-            throw IPAPersonalizerError.invalidZIP("中央目录长度与条目不一致")
+            throw IPAPersonalizerError.invalidZIP(L("中央目录长度与条目不一致"))
         }
         return (entries, archiveComment, UInt64(centralDirectoryOffsetRaw))
     }
@@ -444,7 +444,7 @@ final class ZipArchive {
     private static func validateName(_ name: Data, nameString: String) throws {
         let bytes = [UInt8](name)
         guard !bytes.isEmpty else {
-            throw IPAPersonalizerError.invalidZIP("条目名为空")
+            throw IPAPersonalizerError.invalidZIP(L("条目名为空"))
         }
         if bytes.contains(0) {
             throw IPAPersonalizerError.unsafePath(nameString)
@@ -481,7 +481,7 @@ final class ZipArchive {
         switch entry.method {
         case 0:
             guard compressed.count == expected else {
-                throw IPAPersonalizerError.invalidZIP("stored 条目长度不一致：\(entry.nameString)")
+                throw IPAPersonalizerError.invalidZIP(String(format: L("stored 条目长度不一致：%@"), String(entry.nameString)))
             }
             result = compressed
         case 8:
@@ -489,7 +489,7 @@ final class ZipArchive {
                 result = Data()
             } else {
                 guard !compressed.isEmpty else {
-                    throw IPAPersonalizerError.invalidZIP("deflate 条目数据为空：\(entry.nameString)")
+                    throw IPAPersonalizerError.invalidZIP(String(format: L("deflate 条目数据为空：%@"), String(entry.nameString)))
                 }
                 var buffer = [UInt8](repeating: 0, count: expected)
                 let written: Int = compressed.withUnsafeBytes { raw in
@@ -506,15 +506,15 @@ final class ZipArchive {
                     }
                 }
                 guard written == expected else {
-                    throw IPAPersonalizerError.invalidZIP("deflate 解压失败：\(entry.nameString)")
+                    throw IPAPersonalizerError.invalidZIP(String(format: L("deflate 解压失败：%@"), String(entry.nameString)))
                 }
                 result = Data(buffer)
             }
         default:
-            throw IPAPersonalizerError.unsupported("条目 \(entry.nameString) 使用了不支持的压缩方式 \(entry.method)")
+            throw IPAPersonalizerError.unsupported(String(format: L("条目 %@ 使用了不支持的压缩方式 %d"), String(entry.nameString), Int(entry.method)))
         }
         guard CRC32.checksum(result) == entry.crc32 else {
-            throw IPAPersonalizerError.invalidZIP("CRC 校验失败：\(entry.nameString)")
+            throw IPAPersonalizerError.invalidZIP(String(format: L("CRC 校验失败：%@"), String(entry.nameString)))
         }
         return result
     }
@@ -525,7 +525,7 @@ final class ZipArchive {
         do {
             try handle.seek(toOffset: offset)
         } catch {
-            throw IPAPersonalizerError.ioFailed("定位 \(what) 失败：\(error.localizedDescription)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("定位 %@ 失败：%@"), String(what), String(error.localizedDescription)))
         }
     }
 
@@ -538,10 +538,10 @@ final class ZipArchive {
             do {
                 chunk = try handle.read(upToCount: count - out.count)
             } catch {
-                throw IPAPersonalizerError.ioFailed("读取 \(what) 失败：\(error.localizedDescription)")
+                throw IPAPersonalizerError.ioFailed(String(format: L("读取 %@ 失败：%@"), String(what), String(error.localizedDescription)))
             }
             guard let c = chunk, !c.isEmpty else {
-                throw IPAPersonalizerError.invalidZIP("读取 \(what) 时提前到达文件末尾")
+                throw IPAPersonalizerError.invalidZIP(String(format: L("读取 %@ 时提前到达文件末尾"), String(what)))
             }
             out.append(c)
         }
@@ -554,11 +554,11 @@ final class ZipArchive {
         do {
             try fm.createDirectory(at: directory, withIntermediateDirectories: true)
         } catch {
-            throw IPAPersonalizerError.ioFailed("无法创建输出目录 \(directory.path)：\(error.localizedDescription)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法创建输出目录 %@：%@"), String(directory.path), String(error.localizedDescription)))
         }
         let tempURL = directory.appendingPathComponent(".\(outputURL.lastPathComponent).\(UUID().uuidString).tmp")
         guard fm.createFile(atPath: tempURL.path, contents: nil) else {
-            throw IPAPersonalizerError.ioFailed("无法创建临时文件 \(tempURL.path)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法创建临时文件 %@"), String(tempURL.path)))
         }
         return tempURL
     }
@@ -572,7 +572,7 @@ final class ZipArchive {
             try fm.moveItem(at: tempURL, to: outputURL)
         } catch {
             try? fm.removeItem(at: tempURL)
-            throw IPAPersonalizerError.ioFailed("无法写入输出文件 \(outputURL.path)：\(error.localizedDescription)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法写入输出文件 %@：%@"), String(outputURL.path), String(error.localizedDescription)))
         }
     }
 

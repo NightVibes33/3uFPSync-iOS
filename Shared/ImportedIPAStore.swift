@@ -27,9 +27,9 @@ enum ImportedIPAStore {
         var errorDescription: String? {
             switch self {
             case .tooLarge(let bytes):
-                return String(format: "IPA 过大（%lld 字节），上限为 4 GiB", bytes)
+                return String(format: L("IPA 过大（%lld 字节），上限为 4 GiB"), bytes)
             case .notEnoughSpace(let needed, let available):
-                return String(format: "存储空间不足：需要约 %lld MB，可用 %lld MB",
+                return String(format: L("存储空间不足：需要约 %lld MB，可用 %lld MB"),
                               needed / (1024 * 1024), available / (1024 * 1024))
             }
         }
