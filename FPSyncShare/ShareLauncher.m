@@ -9,7 +9,7 @@ BOOL FPOpenMainApp(NSURL *url) {
     id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, sel_registerName("defaultWorkspace"));
     if (!workspace) { return NO; }
 
-    BOOL success = NO;
+    __block BOOL success = NO;
     Class configClass = NSClassFromString(@"_LSOpenConfiguration");
     if (configClass) {
         id config = ((id (*)(id, SEL))objc_msgSend)(configClass, sel_registerName("alloc"));
