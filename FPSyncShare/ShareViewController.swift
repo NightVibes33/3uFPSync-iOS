@@ -2,7 +2,8 @@ import UIKit
 import UniformTypeIdentifiers
 
 /// Share-sheet target: receives shared `.ipa` files, copies them into the App
-/// Group library and lets the user open 3uFPSync-iOS to install them.
+/// Group library, then opens 3uFPSync-iOS via its URL scheme so the app can
+/// show and install them automatically.
 final class ShareViewController: UIViewController {
     private let titleLabel = UILabel()
     private let detailLabel = UILabel()
@@ -68,25 +69,22 @@ final class ShareViewController: UIViewController {
             for provider in providers {
                 let semaphore = DispatchSemaphore(value: 0)
                 let typeIdentifier = Self.preferredTypeIdentifier(for: provider)
-                provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _ in
+                Self.loadFileURL(for: provider, typeIdentifier: typeIdentifier) { url, suggestedName in
                     defer { semaphore.signal() }
                     guard let url else {
                         DispatchQueue.main.async { self.failedCount += 1 }
                         return
                     }
-                    let name = url.lastPathComponent
-                    guard name.lowercased().hasSuffix(".ipa") else {
-                        DispatchQueue.main.async { self.failedCount += 1 }
-                        return
-                    }
+                    let name = Self.ipaName(from: suggestedName ?? url.lastPathComponent)
                     let tmp = FileManager.default.temporaryDirectory
-                        .appendingPathComponent("share-\(UUID().uuidString)-\(name)")
+                        .appendingPathComponent("share-\(UUID().uuidString).ipa")
                     do {
                         try FileManager.default.copyItem(at: url, to: tmp)
                         _ = try ImportedIPAStore.importFile(from: tmp, originalName: name)
                         try? FileManager.default.removeItem(at: tmp)
                         DispatchQueue.main.async { self.importedCount += 1 }
                     } catch {
+                        try? FileManager.default.removeItem(at: tmp)
                         DispatchQueue.main.async { self.failedCount += 1 }
                     }
                 }
@@ -94,6 +92,11 @@ final class ShareViewController: UIViewController {
             }
             DispatchQueue.main.async { self.finishImport() }
         }
+    }
+
+    private static func ipaName(from name: String) -> String {
+        if name.lowercased().hasSuffix(".ipa") { return name }
+        return name + ".ipa"
     }
 
     private static func preferredTypeIdentifier(for provider: NSItemProvider) -> String {
@@ -109,6 +112,48 @@ final class ShareViewController: UIViewController {
             return data
         }
         return identifiers.first ?? UTType.data.identifier
+    }
+
+    /// Prefer `loadItem` (returns a URL or Data for Files / third-party
+    /// providers), falling back to `loadFileRepresentation` when needed.
+    private static func loadFileURL(for provider: NSItemProvider,
+                                    typeIdentifier: String,
+                                    completion: @escaping (URL?, String?) -> Void) {
+        provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
+            if let url = item as? URL {
+                completion(url, provider.suggestedName)
+                return
+            }
+            if let nsURL = item as? NSURL {
+                completion(nsURL as URL, provider.suggestedName)
+                return
+            }
+            if let data = item as? Data {
+                let tmp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("share-data-\(UUID().uuidString).ipa")
+                do {
+                    try data.write(to: tmp, options: .atomic)
+                    completion(tmp, provider.suggestedName)
+                } catch {
+                    completion(nil, nil)
+                }
+                return
+            }
+            provider.loadFileRepresentation(forTypeIdentifier: typeIdentifier) { url, _ in
+                guard let url else {
+                    completion(nil, nil)
+                    return
+                }
+                let tmp = FileManager.default.temporaryDirectory
+                    .appendingPathComponent("share-file-\(UUID().uuidString).ipa")
+                do {
+                    try FileManager.default.copyItem(at: url, to: tmp)
+                    completion(tmp, provider.suggestedName ?? url.lastPathComponent)
+                } catch {
+                    completion(nil, nil)
+                }
+            }
+        }
     }
 
     private func finishImport() {
@@ -129,28 +174,44 @@ final class ShareViewController: UIViewController {
 
     /// Jump straight into the host app; the app reloads the shared IPA
     /// library on open and auto-selects the newly imported files.
+    /// `NSExtensionContext.open` is preferred; Share extensions historically
+    /// may decline it, so fall back to the responder-chain `openURL:` path.
     private func openContainingApp() {
-        guard let url = URL(string: "3ufpsync://import") else {
+        guard let url = URL(string: "3ufpsync://import"), let context = extensionContext else {
             complete()
             return
         }
-        extensionContext?.open(url) { [weak self] success in
+        context.open(url) { [weak self] success in
             DispatchQueue.main.async {
-                guard let self else { return }
+                guard let self, !self.didComplete else { return }
                 if success {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.2) { [weak self] in
+                    self.complete()
+                } else {
+                    self.openURLViaResponderChain(url)
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
                         self?.complete()
                     }
-                } else {
-                    self.titleLabel.text = "已导入 3uFPSync-iOS"
-                    self.detailLabel.text = "请打开 3uFPSync-iOS 查看并安装。"
-                    self.doneButton.isHidden = false
                 }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.5) { [weak self] in
+        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
             guard let self, !self.didComplete else { return }
-            if self.doneButton.isHidden { self.complete() }
+            self.openURLViaResponderChain(url)
+            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                self?.complete()
+            }
+        }
+    }
+
+    private func openURLViaResponderChain(_ url: URL) {
+        let selector = sel_registerName("openURL:")
+        var responder: UIResponder? = self
+        while let current = responder {
+            if current.responds(to: selector) {
+                current.perform(selector, with: url)
+                return
+            }
+            responder = current.next
         }
     }
 
