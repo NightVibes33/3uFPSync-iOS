@@ -12,7 +12,8 @@
 - **内置回环**：App 自带一个回环隧道，不装 LocalDevVPN、StikDebug 这些外部 App 也能连上本机服务（想用外部回环也仍然可以）。
 - **3u 授权**：点一下安装或「重新授权」，App 会自动和 3u 服务器完成授权同步，把 3u 的 FairPlay 授权写进这台手机，让手机认得下面说的 3u 加密 App。设备已经授权过时，安装其它 3u 加密 IPA 会自动跳过在线授权，直接用本机已授权安装；如果设备授权失效，会自动重新授权并重试。
 - **一键安装 LocalDevVPN**：App 里已经带了一个处理好的 LocalDevVPN 安装包；手机上已经有 LocalDevVPN 时会自动跳过，不会重复装。
-- **安装 3uTools 下载的加密 IPA**：在「安装」页选择从 3uTools 下载的加密 IPA，App 会自动处理并安装（前提是包的 SINF 能用 3u/c1f2 凭证解开且格式兼容；上游只实测过 LocalDevVPN 样本，其它 App 未逐个验证）。支持一次选多个、记住已导入的 IPA、勾选多个一起批量安装，也可以从其它 App 直接分享 / 用其他应用打开导入。
+- **安装 3uTools 下载的加密 IPA**：在「安装」页选择从 3uTools 下载的加密 IPA，App 会自动处理并安装（前提是包的 SINF 能用 3u/c1f2 凭证解开且格式兼容；上游只实测过 LocalDevVPN 样本，其它 App 未逐个验证）。支持一次选多个、记住已导入的 IPA、勾选多个一起批量安装。
+- **从其它 App 打开 IPA**：使用系统「打开方式 / 分享到 3uFPSync-iOS」文档类型（IPA 的 UTI 是 `com.apple.itunes.ipa`，`LSSupportsOpeningDocumentsInPlace=false`）；在文件 App、QQ 等里面点 3uFPSync-iOS 会直接打开主 App 并自动导入、选中 IPA，不需要分享扩展或 App Group。
 - **隧道状态检测**：安装页顶部显示当前隧道是否可用，内置回环和 LocalDevVPN 等外部回环都算，不限定只能用内置回环。
 - **多语言**：默认跟随系统语言，也可以在「设置 → 语言」手动选择 简体中文 / 繁體中文 / English / 日本語 / 한국어 / Español。
 
@@ -35,7 +36,7 @@
 
 1. 打开 3uFPSync-iOS，在「设置」里完成配对（iOS 27 推荐直接用无线配对）。
 2. 在「安装」页打开「内置回环」（如果已经在用外部回环 App，也可以直接用外部回环）。
-3. 要装 LocalDevVPN 就点「安装 LocalDevVPN」；要装别的 3u 加密 IPA 就点「选择 IPA 文件」（可多选，也可以从其它 App 分享进来），在已导入列表里勾选要装的 IPA，再点「安装 IPA」；多个 IPA 会依次批量安装。
+3. 要装 LocalDevVPN 就点「安装 LocalDevVPN」；要装别的 3u 加密 IPA 就点「选择 IPA 文件」（可多选，也可以从其它 App 用「打开方式」直接打开 IPA），在已导入列表里勾选要装的 IPA，再点「安装 IPA」；多个 IPA 会依次批量安装。
 4. 安装过程中可以看到每个阶段的进度；失败时会显示具体原因，日志在「设置 → 安装日志」里。
 
 ## 授权会一直有效吗
@@ -58,9 +59,8 @@ CI 构建的是**未签名** IPA，重新签名时必须注入：
 
 - 主 App `FPSync.app`：`Support/FPSync.entitlements`
 - 回环扩展 `PlugIns/FPSyncTunnel.appex`：`Support/FPSyncTunnel.entitlements`（与主 App 同一 Team ID / 描述文件）
-- 分享扩展 `PlugIns/FPSyncShare.appex`：`Support/FPSyncShare.entitlements`（需要 App Group `group.com.sociart.fpsync`，描述文件也要包含这个 App Group）
 
-内置回环需要签名里带 `com.apple.developer.networking.networkextension`（packet-tunnel-provider）和 `com.apple.developer.networking.vpn.api`（allow-vpn）权限；没有这些权限时关掉内置回环、改用外部回环即可。主 App 和分享扩展都需要 App Group 才能共享已导入的 IPA；如果描述文件没有 App Group，分享扩展无法导入，但 App 内选择 IPA 仍可使用。
+内置回环需要签名里带 `com.apple.developer.networking.networkextension`（packet-tunnel-provider）和 `com.apple.developer.networking.vpn.api`（allow-vpn）权限；没有这些权限时关掉内置回环、改用外部回环即可。从其它 App 打开 IPA 走系统文档类型（`com.apple.itunes.ipa`），不需要 App Group，也不需要分享扩展。
 
 ## 目录
 
@@ -68,7 +68,6 @@ CI 构建的是**未签名** IPA，重新签名时必须注入：
 - `FPSync/IPA/`：IPA 里的 SINF 改写与 ZIP 重写
 - `Shared/`：协议与共享模型
 - `FPSyncTunnel/`：内置回环扩展
-- `FPSyncShare/`：从其它 App 分享导入 IPA 的分享扩展
 - `FPSyncWidgets/`：无线配对 PIN 的灵动岛扩展
 - `Tests/ProtocolTests/`、`Tests/IPATests/`：协议与 IPA 处理的测试
 - `Resources/`：内置 `LocalDevVPN_1.3.0.c1f2.ipa`

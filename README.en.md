@@ -11,6 +11,7 @@ English | [简体中文](README.md)
 - **Wireless pairing**: On iOS 27, you can pair directly from the phone itself, and the pairing code appears in the app and in the Dynamic Island; you can also import a remote pairing file generated on a computer.
 - **Built-in loopback**: The app includes its own loopback tunnel, so you can reach local services without installing external apps such as LocalDevVPN or StikDebug (using an external loopback still works too).
 - **3u authorization**: Tap install or "Re-authorize", and the app automatically syncs authorization with the 3u server and writes 3u's FairPlay authorization into this phone, so the phone recognizes the 3u-encrypted apps described below. If the device is already authorized, installing other 3u-encrypted IPAs automatically skips online authorization and installs directly using the device's existing authorization; if the device authorization becomes invalid, the app automatically re-authorizes and retries.
+- **Open IPAs from other apps**: uses the system "Open In / Share to 3uFPSync-iOS" document type (the IPA UTI is `com.apple.itunes.ipa`, `LSSupportsOpeningDocumentsInPlace=false`); tapping 3uFPSync-iOS from Files, QQ, etc. opens the main app directly and imports/selects the IPA automatically, without a share extension or App Group.
 - **One-tap LocalDevVPN install**: The app bundles a pre-processed LocalDevVPN installer; if LocalDevVPN is already installed on the phone, it is skipped automatically and not installed again.
 - **Install encrypted IPAs downloaded with 3uTools**: On the "Install" page, choose an encrypted IPA downloaded with 3uTools, and the app processes and installs it automatically (provided the package's SINF can be opened with 3u/c1f2 credentials and its format is compatible; upstream has only tested the LocalDevVPN sample in practice, and other apps have not been individually verified). You can select multiple IPAs at once, previously imported IPAs are remembered, multiple selected IPAs can be installed together in a batch, and IPAs can also be imported by sharing from another app or opening with another app.
 - **Tunnel status detection**: The top of the Install page shows whether a tunnel is currently available. Both the built-in loopback and external loopbacks such as LocalDevVPN count; it is not limited to the built-in loopback.
@@ -58,9 +59,8 @@ CI builds an **unsigned** IPA. When re-signing, you must inject:
 
 - Main app `FPSync.app`: `Support/FPSync.entitlements`
 - Loopback extension `PlugIns/FPSyncTunnel.appex`: `Support/FPSyncTunnel.entitlements` (same Team ID / provisioning profile as the main app)
-- Share extension `PlugIns/FPSyncShare.appex`: `Support/FPSyncShare.entitlements` (requires the App Group `group.com.sociart.fpsync`, and the provisioning profile must also include this App Group)
 
-The built-in loopback requires the `com.apple.developer.networking.networkextension` (packet-tunnel-provider) and `com.apple.developer.networking.vpn.api` (allow-vpn) entitlements in the signature; if the signature lacks these entitlements, turn off the built-in loopback and use an external loopback instead. Both the main app and the share extension need the App Group to share imported IPAs; if the provisioning profile does not include the App Group, the share extension cannot import IPAs, but choosing IPAs within the app still works.
+The built-in loopback requires the `com.apple.developer.networking.networkextension` (packet-tunnel-provider) and `com.apple.developer.networking.vpn.api` (allow-vpn) entitlements in the signature; if the signature lacks these entitlements, turn off the built-in loopback and use an external loopback instead. Opening IPAs from other apps uses the system document type (`com.apple.itunes.ipa`) and needs neither an App Group nor a share extension.
 
 ## Layout
 
@@ -68,7 +68,6 @@ The built-in loopback requires the `com.apple.developer.networking.networkextens
 - `FPSync/IPA/`: SINF rewriting and ZIP rewriting inside IPAs
 - `Shared/`: protocol and shared models
 - `FPSyncTunnel/`: built-in loopback extension
-- `FPSyncShare/`: share extension for importing IPAs shared from other apps
 - `FPSyncWidgets/`: Dynamic Island extension for the wireless pairing PIN
 - `Tests/ProtocolTests/`, `Tests/IPATests/`: tests for the protocol and IPA processing
 - `Resources/`: bundled `LocalDevVPN_1.3.0.c1f2.ipa`
