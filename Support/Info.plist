@@ -10,17 +10,14 @@
 	<array>
 		<dict>
 			<key>CFBundleTypeName</key>
-			<string>iOS App Store Package</string>
+			<string>iOS App</string>
 			<key>CFBundleTypeRole</key>
 			<string>Viewer</string>
 			<key>LSHandlerRank</key>
-			<string>Alternate</string>
+			<string>Default</string>
 			<key>LSItemContentTypes</key>
 			<array>
-				<string>com.apple.ipa</string>
-				<string>public.data</string>
-				<string>public.archive</string>
-				<string>public.zip-archive</string>
+				<string>com.apple.itunes.ipa</string>
 			</array>
 		</dict>
 	</array>
@@ -61,6 +58,8 @@
 	<string>$(CURRENT_PROJECT_VERSION)</string>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
+	<key>LSSupportsOpeningDocumentsInPlace</key>
+	<false/>
 	<key>NSBonjourServices</key>
 	<array>
 		<string>_remotepairing-pairable-host._tcp</string>
@@ -90,12 +89,11 @@
 			<key>UTTypeConformsTo</key>
 			<array>
 				<string>public.data</string>
-				<string>public.archive</string>
 			</array>
 			<key>UTTypeDescription</key>
-			<string>iOS App Store Package</string>
+			<string>iOS App</string>
 			<key>UTTypeIdentifier</key>
-			<string>com.apple.ipa</string>
+			<string>com.apple.itunes.ipa</string>
 			<key>UTTypeTagSpecification</key>
 			<dict>
 				<key>public.filename-extension</key>
