@@ -8,6 +8,7 @@ struct SettingsView: View {
     @AppStorage("lockdownPort") private var lockdownPort = "62078"
     @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
     @AppStorage("appLanguage") private var appLanguage = "system"
+    @AppStorage("sourceFairPlayCredential") private var sourceCredential = ""
     @State private var showPairingImporter = false
     @State private var showClearConfirmation = false
 
@@ -16,6 +17,7 @@ struct SettingsView: View {
             Form {
                 aboutSection
                 languageSection
+                credentialSection
                 pairingSection
                 authorizationSection
                 loopbackSection
@@ -109,6 +111,37 @@ struct SettingsView: View {
         } footer: {
             Text(L("跟随系统会根据设备语言自动选择"))
         }
+    }
+
+    // MARK: - Source credential
+
+    private var credentialSection: some View {
+        Section {
+            LabeledContent(L("源 FairPlay 凭证")) {
+                SecureField(L("32 位十六进制"), text: $sourceCredential)
+                    .keyboardType(.asciiCapable)
+                    .textInputAutocapitalization(.never)
+                    .autocorrectionDisabled()
+                    .multilineTextAlignment(.trailing)
+                    .font(.technical)
+            }
+            if !sourceCredentialIsValid {
+                Label(L("凭证需为 32 位十六进制。"), systemImage: "exclamationmark.triangle.fill")
+                    .font(.rowCaption)
+                    .foregroundStyle(Theme.warning)
+                    .fixedSize(horizontal: false, vertical: true)
+            }
+        } header: {
+            Text(L("源凭证"))
+        } footer: {
+            Text(L("可选。仅用于解开非 c1f2 加密的 SINF；留空时只尝试 c1f2。仅保存在本机。"))
+        }
+    }
+
+    private var sourceCredentialIsValid: Bool {
+        let value = sourceCredential.trimmingCharacters(in: .whitespacesAndNewlines)
+        if value.isEmpty { return true }
+        return value.count == 32 && value.allSatisfy { $0.isHexDigit }
     }
 
     // MARK: - Pairing

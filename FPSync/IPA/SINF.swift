@@ -132,10 +132,42 @@ enum SINFProcessor {
         return try decrypt(parsed: parsed, credentialHex: credentialHex)
     }
 
-    static func process(sinfData: Data, credentialHex: String, log: (String) -> Void) throws -> SINFProcessOutcome {
+    static func process(sinfData: Data,
+                        credentialHex: String,
+                        sourceCredentialHex: String? = nil,
+                        log: (String) -> Void) throws -> SINFProcessOutcome {
         let originalBytes = [UInt8](sinfData)
         let parsed = try parseStructure(originalBytes)
-        let decrypted = try decrypt(parsed: parsed, credentialHex: credentialHex)
+        let targetCredentialHex = credentialHex
+        let trimmedSource = sourceCredentialHex?.trimmingCharacters(in: .whitespacesAndNewlines)
+        let providedSource = (trimmedSource?.isEmpty ?? true) ? nil : trimmedSource
+        if let providedSource, providedSource.lowercased() != targetCredentialHex.lowercased() {
+            _ = try credentialBytes(providedSource)
+        }
+
+        // 先尝试目标凭证（c1f2）；失败后再尝试调用方提供、用于解开原始 priv 的源凭证。
+        var decrypted: SINFDecrypted?
+        var usedTargetCredential = false
+        var targetError: Error?
+        do {
+            decrypted = try decrypt(parsed: parsed, credentialHex: targetCredentialHex)
+            usedTargetCredential = true
+        } catch {
+            targetError = error
+        }
+        if decrypted == nil,
+           let providedSource,
+           providedSource.lowercased() != targetCredentialHex.lowercased() {
+            do {
+                decrypted = try decrypt(parsed: parsed, credentialHex: providedSource)
+                log("c1f2 无法解开 priv，改用提供的源凭证解密")
+            } catch {
+                throw IPAPersonalizerError.sourceCredentialMismatch
+            }
+        }
+        guard let decrypted else {
+            throw targetError ?? IPAPersonalizerError.sinfNotC1F2
+        }
         let clear = decrypted.clear
         let innerAtoms = try SINFAtomCodec.parseInner(clear)
 
@@ -160,12 +192,15 @@ enum SINFProcessor {
             }
         }
 
-        if outerIsTarget && innerIsTarget {
+        if usedTargetCredential && outerIsTarget && innerIsTarget {
             log("外层 selector/name 已是目标值，解密校验通过，跳过修改")
             return SINFProcessOutcome(data: sinfData, modified: false)
         }
+        if !usedTargetCredential {
+            log("将用 c1f2 重新加密 priv 并改写 selector/name")
+        }
 
-        let credential = try credentialBytes(credentialHex)
+        let credential = try credentialBytes(targetCredentialHex)
         let credKey = Data(SINFKeybagCrypto.xorCredential(credential))
         let iviv = parsed.schiAtoms[parsed.ivivIndex].payload
         guard iviv.count == 16 else {
@@ -220,7 +255,7 @@ enum SINFProcessor {
 
         // 自校验：重新解析并用新 outer 字段解密，明文必须逐字节一致。
         let checkParsed = try parseStructure(finalBytes)
-        let checkDecrypted = try decrypt(parsed: checkParsed, credentialHex: credentialHex)
+        let checkDecrypted = try decrypt(parsed: checkParsed, credentialHex: targetCredentialHex)
         guard checkDecrypted.clear == newClear else {
             throw IPAPersonalizerError.cryptoFailed("priv 重新加密后的自校验明文不一致")
         }
@@ -283,12 +318,8 @@ enum SINFProcessor {
         let (cipher, trailer) = try splitPriv(privPayload)
         let clearData = try SINFKeybagCrypto.aes128CBC(cipher, key: credKey, iv: iv, encrypt: false)
         let clear = Array(clearData)
-        guard clear.count >= 48,
-              Array(clear[0..<4]) == Array("itun".utf8),
-              Array(clear[20..<24]) == Array("key ".utf8),
-              Array(clear[44..<48]) == Array("iviv".utf8) else {
-            throw IPAPersonalizerError.sinfNotC1F2
-        }
+        let innerAtoms = try SINFAtomCodec.parseInner(clear)
+        try validateInnerAtoms(innerAtoms)
         return SINFDecrypted(
             clear: clear,
             user: user,
@@ -297,6 +328,23 @@ enum SINFProcessor {
             iviv: iviv,
             trailerLength: trailer
         )
+    }
+
+    /// Validates the decrypted inner atom layout by name rather than fixed offsets,
+    /// so SINF records with a different atom order or version still work.
+    private static func validateInnerAtoms(_ atoms: [SINFAtomCodec.InnerAtom]) throws {
+        func payloadLength(_ type: String) -> Int? {
+            atoms.first(where: { $0.type == type })?.payloadLength
+        }
+        guard let keyLength = payloadLength("key "), keyLength == 16 else {
+            throw IPAPersonalizerError.sinfMalformed("priv 明文缺少 16 字节 key atom")
+        }
+        guard let ivivLength = payloadLength("iviv"), ivivLength == 16 else {
+            throw IPAPersonalizerError.sinfMalformed("priv 明文缺少 16 字节 iviv atom")
+        }
+        guard let nameLength = payloadLength("name"), nameLength > 0 else {
+            throw IPAPersonalizerError.sinfMalformed("priv 明文缺少 name atom")
+        }
     }
 
     private static func splitPriv(_ payload: [UInt8]) throws -> (cipher: Data, trailer: Int) {

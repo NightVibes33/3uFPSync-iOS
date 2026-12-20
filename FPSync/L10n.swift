@@ -45,6 +45,11 @@ enum L10n {
 
     private static let translations: [String: [String: String]] = [
         "zh-Hant": [
+            "源凭证": "來源憑證",
+            "源 FairPlay 凭证": "來源 FairPlay 憑證",
+            "32 位十六进制": "32 位十六進位",
+            "凭证需为 32 位十六进制。": "憑證需為 32 位十六進位。",
+            "可选。仅用于解开非 c1f2 加密的 SINF；留空时只尝试 c1f2。仅保存在本机。": "可選。僅用於解開非 c1f2 加密的 SINF；留空時只嘗試 c1f2。僅儲存在本機。",
             "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "到「設定 → 隱私權與安全性 → 開發者模式」裡確認配對",
             "配对码：%@": "配對碼：%@",
             "3uFPSync-iOS 配对": "3uFPSync-iOS 配對",
@@ -243,6 +248,11 @@ enum L10n {
             "导出日志": "匯出日誌",
         ],
         "en": [
+            "源凭证": "Source credential",
+            "源 FairPlay 凭证": "Source FairPlay credential",
+            "32 位十六进制": "32 hex characters",
+            "凭证需为 32 位十六进制。": "Credential must be 32 hex characters.",
+            "可选。仅用于解开非 c1f2 加密的 SINF；留空时只尝试 c1f2。仅保存在本机。": "Optional. Only used to unwrap SINF not encrypted with c1f2; when empty only c1f2 is tried. Stored on this device only.",
             "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "Confirm the pair in Settings → Privacy & Security → Developer Mode",
             "配对码：%@": "Pairing code: %@",
             "3uFPSync-iOS 配对": "3uFPSync-iOS Pairing",
@@ -441,6 +451,11 @@ enum L10n {
             "导出日志": "Export log",
         ],
         "ja": [
+            "源凭证": "ソース認証情報",
+            "源 FairPlay 凭证": "ソース FairPlay 認証情報",
+            "32 位十六进制": "32 桁の 16 進数",
+            "凭证需为 32 位十六进制。": "認証情報は 32 桁の 16 進数である必要があります。",
+            "可选。仅用于解开非 c1f2 加密的 SINF；留空时只尝试 c1f2。仅保存在本机。": "任意。c1f2 以外で暗号化された SINF を解くときのみ使用します。空欄なら c1f2 のみを試行します。この端末にのみ保存されます。",
             "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "「設定 → プライバシーとセキュリティ → デベロッパモード」でペアリングを確認してください",
             "配对码：%@": "ペアリングコード：%@",
             "3uFPSync-iOS 配对": "3uFPSync-iOS ペアリング",
@@ -639,6 +654,11 @@ enum L10n {
             "导出日志": "ログを書き出す",
         ],
         "ko": [
+            "源凭证": "소스 자격 증명",
+            "源 FairPlay 凭证": "소스 FairPlay 자격 증명",
+            "32 位十六进制": "32자리 16진수",
+            "凭证需为 32 位十六进制。": "자격 증명은 32자리 16진수여야 합니다.",
+            "可选。仅用于解开非 c1f2 加密的 SINF；留空时只尝试 c1f2。仅保存在本机。": "선택 사항. c1f2로 암호화되지 않은 SINF를 풀 때만 사용하며 비워 두면 c1f2만 시도합니다. 이 기기에만 저장됩니다.",
             "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "'설정 → 개인정보 보호 및 보안 → 개발자 모드'에서 페어링을 확인하세요",
             "配对码：%@": "페어링 코드: %@",
             "3uFPSync-iOS 配对": "3uFPSync-iOS 페어링",
@@ -837,6 +857,11 @@ enum L10n {
             "导出日志": "로그 내보내기",
         ],
         "es": [
+            "源凭证": "Credencial de origen",
+            "源 FairPlay 凭证": "Credencial FairPlay de origen",
+            "32 位十六进制": "32 caracteres hexadecimales",
+            "凭证需为 32 位十六进制。": "La credencial debe tener 32 caracteres hexadecimales.",
+            "可选。仅用于解开非 c1f2 加密的 SINF；留空时只尝试 c1f2。仅保存在本机。": "Opcional. Solo se usa para descifrar SINF no cifrado con c1f2; si se deja vacío solo se prueba c1f2. Se guarda solo en este dispositivo.",
             "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "Confirma la vinculación en Ajustes → Privacidad y seguridad → Modo desarrollador",
             "配对码：%@": "Código de vinculación: %@",
             "3uFPSync-iOS 配对": "Vinculación de 3uFPSync-iOS",
@@ -1035,6 +1060,11 @@ enum L10n {
             "导出日志": "Exportar registro",
         ],
         "ar": [
+            "源凭证": "بيانات اعتماد المصدر",
+            "源 FairPlay 凭证": "بيانات اعتماد FairPlay للمصدر",
+            "32 位十六进制": "32 خانة سداسية عشرية",
+            "凭证需为 32 位十六进制。": "يجب أن تتكون بيانات الاعتماد من 32 خانة سداسية عشرية.",
+            "可选。仅用于解开非 c1f2 加密的 SINF；留空时只尝试 c1f2。仅保存在本机。": "اختياري. يُستخدم فقط لفك تشفير SINF غير المشفّر بـ c1f2؛ عند تركه فارغًا تُجرَّب c1f2 فقط. يُحفظ على هذا الجهاز فقط.",
             "到 设置 → 隐私与安全性 → 开发者模式 里确认配对": "أكّد الاقتران من الإعدادات → الخصوصية والأمان → وضع المطوّر",
             "配对码：%@": "رمز الاقتران: %@",
             "3uFPSync-iOS 配对": "اقتران 3uFPSync-iOS",

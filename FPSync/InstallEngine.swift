@@ -72,6 +72,9 @@ enum InstallEngine {
         let lockdownPort: UInt16
         let remotePairingPort: UInt16
         var skipAuthorization: Bool = false
+        /// Optional FairPlay credential that originally wrapped the SINF `priv`
+        /// record; used only when the target c1f2 credential cannot decrypt it.
+        var sourceCredentialHex: String? = nil
     }
 
     /// Name of the IPA bundled with the app (added as a bundle resource).

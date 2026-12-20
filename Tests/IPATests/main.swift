@@ -75,6 +75,65 @@ private func staleInnerNameSINF(original: Data, credentialHex: String) throws ->
     return Data(try SINFAtomCodec.serialize([SINFAtom(type: "sinf", payload: try SINFAtomCodec.serialize(rootChildren))]))
 }
 
+/// Replace the SINF `priv` record with `clear` re-encrypted under `credentialHex`.
+private func replacingPriv(original: Data, clear: [UInt8], credentialHex: String,
+                           outName: [UInt8], iviv: [UInt8], trailerLength: Int) throws -> Data {
+    var padded = clear
+    while padded.count % 16 != 0 { padded.append(0) }
+    let credential = try SINFProcessor.credentialBytes(credentialHex)
+    let key = Data(SINFKeybagCrypto.xorCredential(credential))
+    let iv = try SINFKeybagCrypto.md5(Data(outName + iviv))
+    var priv = Array(try SINFKeybagCrypto.aes128CBC(Data(padded), key: key, iv: iv, encrypt: true))
+    if trailerLength == 8 {
+        priv.append(contentsOf: [UInt8](repeating: 0, count: 8))
+    }
+    let bytes = [UInt8](original)
+    let roots = try SINFAtomCodec.parse(bytes)
+    var rootChildren = try SINFAtomCodec.parse(roots[0].payload)
+    let schiIndex = rootChildren.firstIndex(where: { $0.type == "schi" })!
+    var schiAtoms = try SINFAtomCodec.parse(rootChildren[schiIndex].payload)
+    let privIndex = schiAtoms.firstIndex(where: { $0.type == "priv" })!
+    schiAtoms[privIndex].payload = priv
+    rootChildren[schiIndex].payload = try SINFAtomCodec.serialize(schiAtoms)
+    return Data(try SINFAtomCodec.serialize([SINFAtom(type: "sinf", payload: try SINFAtomCodec.serialize(rootChildren))]))
+}
+
+/// A SINF whose `priv` is wrapped under a different account credential (outer selector unchanged).
+private func foreignCredentialSINF(original: Data, decrypted: SINFDecrypted,
+                                   foreignCredentialHex: String) throws -> Data {
+    try replacingPriv(original: original, clear: decrypted.clear, credentialHex: foreignCredentialHex,
+                      outName: Array(decrypted.name.utf8), iviv: decrypted.iviv,
+                      trailerLength: decrypted.trailerLength)
+}
+
+/// A SINF with the inner `vers` and `key ` atoms swapped, to exercise layout validation
+/// that does not rely on fixed byte offsets.
+private func reorderedAtomsSINF(original: Data, credentialHex: String,
+                                decrypted: SINFDecrypted) throws -> Data {
+    let clear = decrypted.clear
+    let atoms = try SINFAtomCodec.parseInner(clear)
+    guard let vers = atoms.first(where: { $0.type == "vers" }),
+          let workKey = atoms.first(where: { $0.type == "key " }) else {
+        throw IPAPersonalizerError.sinfMalformed("sample inner atoms missing")
+    }
+    let aStart = vers.payloadOffset - 8
+    let aEnd = vers.payloadOffset + vers.declaredPayloadLength
+    let bStart = workKey.payloadOffset - 8
+    let bEnd = workKey.payloadOffset + workKey.declaredPayloadLength
+    guard aEnd <= bStart else {
+        throw IPAPersonalizerError.sinfMalformed("unexpected inner atom order")
+    }
+    let before = Array(clear[..<aStart])
+    let a = Array(clear[aStart..<aEnd])
+    let middle = Array(clear[aEnd..<bStart])
+    let b = Array(clear[bStart..<bEnd])
+    let after = Array(clear[bEnd...])
+    let reordered = before + b + middle + a + after
+    return try replacingPriv(original: original, clear: reordered, credentialHex: credentialHex,
+                             outName: Array(decrypted.name.utf8), iviv: decrypted.iviv,
+                             trailerLength: decrypted.trailerLength)
+}
+
 private func testLE16(_ value: UInt16) -> Data {
     Data([UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)])
 }
@@ -224,6 +283,53 @@ private func runTests() throws {
     } catch {
         expect(error.localizedDescription == "该 IPA 的 SINF 不是 c1f2 凭证加密", "wrong credential error message")
     }
+
+    // 非 c1f2 加密的 SINF：没有源凭证必须拒绝；提供源凭证后应先用 c1f2 解失败、再用源凭证解，并用 c1f2 重包
+    let foreignHex = "00112233445566778899aabbccddeeff"
+    let foreign = try foreignCredentialSINF(original: inputSINF, decrypted: originalDec, foreignCredentialHex: foreignHex)
+    do {
+        _ = try SINFProcessor.process(sinfData: foreign, credentialHex: IPAPersonalizer.credentialHex, log: { _ in })
+        failures += 1
+        print("FAIL - foreign credential SINF without source credential should throw")
+    } catch {
+        expect(error.localizedDescription == "该 IPA 的 SINF 不是 c1f2 凭证加密", "foreign SINF rejected without source credential")
+    }
+    let foreignOutcome = try SINFProcessor.process(sinfData: foreign,
+                                                   credentialHex: IPAPersonalizer.credentialHex,
+                                                   sourceCredentialHex: foreignHex,
+                                                   log: { _ in })
+    expect(foreignOutcome.modified, "foreign SINF rewrapped with target credential")
+    let foreignDec = try SINFProcessor.decrypt(sinfData: foreignOutcome.data, credentialHex: IPAPersonalizer.credentialHex)
+    expect(foreignDec.user == SINFProcessor.targetUser && foreignDec.key == SINFProcessor.targetKey,
+           "foreign SINF selector is target")
+    expect(foreignDec.name == "Anonymous", "foreign SINF name is Anonymous")
+    expect(foreignDec.clear == originalDec.clear, "foreign SINF clear (work key/rights) preserved")
+    do {
+        _ = try SINFProcessor.process(sinfData: foreign,
+                                      credentialHex: IPAPersonalizer.credentialHex,
+                                      sourceCredentialHex: "ffffffffffffffffffffffffffffffff",
+                                      log: { _ in })
+        failures += 1
+        print("FAIL - wrong source credential should throw")
+    } catch {
+        expect(error.localizedDescription == "该 IPA 的 SINF 无法用 c1f2 或提供的源凭证解密",
+               "wrong source credential error message")
+    }
+
+    // 内部 atom 顺序不同（vers 与 key 互换）：不能依赖固定偏移校验
+    let reordered = try reorderedAtomsSINF(original: inputSINF,
+                                           credentialHex: IPAPersonalizer.credentialHex,
+                                           decrypted: originalDec)
+    let reorderedDec = try SINFProcessor.decrypt(sinfData: reordered, credentialHex: IPAPersonalizer.credentialHex)
+    let reorderedAtoms = try SINFAtomCodec.parseInner(reorderedDec.clear)
+    expect(reorderedAtoms.first?.type == "key ", "reordered inner atoms detected by name")
+    let reorderedOutcome = try SINFProcessor.process(sinfData: reordered,
+                                                     credentialHex: IPAPersonalizer.credentialHex,
+                                                     log: { _ in })
+    expect(!reorderedOutcome.modified, "reordered target SINF is skipped without modification")
+    let reorderedCheck = try SINFProcessor.decrypt(sinfData: reorderedOutcome.data,
+                                                   credentialHex: IPAPersonalizer.credentialHex)
+    expect(reorderedCheck.clear == reorderedDec.clear, "reordered SINF skipped payload unchanged")
 
     expectThrows("truncated SINF rejected") {
         _ = try SINFProcessor.process(sinfData: Data(inputSINF.prefix(40)), credentialHex: IPAPersonalizer.credentialHex, log: { _ in })

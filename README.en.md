@@ -21,12 +21,13 @@ English | [简体中文](README.md)
 
 **Can be installed:**
 - **Encrypted IPAs downloaded from 3uTools** (the package contains `SC_Info/*.sinf`, and `priv` can be opened with 3u's c1f2 credentials, with a SINF format compatible with the standard layout). Once selected, the app processes and installs it automatically.
+- **Original App Store packages encrypted with another account's credential**: enter that account's 32-hex FairPlay credential in "Settings → Source Credential". The app first tries c1f2, falls back to the source credential to unwrap `priv`, then re-wraps with c1f2; the package must still be unmodified and have a compatible SINF layout.
 - The bundled LocalDevVPN (already processed ahead of time, and also the sample verified upstream).
 
 > Note: Upstream 3uFPSync only released and tested one re-personalized sample, LocalDevVPN, and has no general-purpose repackaging tool; we implemented automatic processing following the same method. Different apps may have different SINF versions and extension structures. If an incompatible package is encountered, the app reports the issue and refuses to install it, so we cannot guarantee that "every 3uTools package will always succeed."
 
 **Cannot be installed:**
-- An original encrypted IPA that you downloaded from the App Store with your own Apple ID — it is encrypted with your own account's key, which our app cannot open, and the app reports "This IPA's SINF is not encrypted with c1f2 credentials".
+- An original encrypted IPA that you downloaded from the App Store with your own Apple ID — unless you enter that account's credential in "Settings → Source Credential", the app cannot open it and reports "This IPA's SINF is not encrypted with c1f2 credentials".
 - An IPA that has already been decrypted and has no `SC_Info/*.sinf`.
 - Apps that are too old or incompatible with this phone (they may install but fail to open).
 
