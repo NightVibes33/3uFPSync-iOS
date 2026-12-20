@@ -85,6 +85,7 @@ targets:
     sources:
       - path: FPSyncShare
       - path: Shared/ImportedIPAStore.swift
+      - path: Shared/ShareTransfer.swift
     dependencies:
       - sdk: UIKit.framework
       - sdk: UniformTypeIdentifiers.framework

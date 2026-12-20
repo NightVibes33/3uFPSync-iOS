@@ -1,4 +1,5 @@
 import Combine
+import Darwin
 import Foundation
 import SwiftUI
 import UIKit
@@ -334,6 +335,54 @@ final class InstallViewModel: ObservableObject {
                 self.selectionError = String(format: L("部分 IPA 导入失败：%@"), failures[0])
             }
         }
+    }
+
+    /// Receives IPAs streamed over loopback from the share extension
+    /// (`3ufpsync://receive?port=...`) when App Group is unavailable.
+    func importFromLocalTransfer(port: UInt16) {
+        guard !isInstalling else { return }
+        selectionError = nil
+        Task { @MainActor in
+            let urls = await Task.detached(priority: .userInitiated) {
+                Self.receiveSharedIPAs(port: port)
+            }.value
+            guard !urls.isEmpty else {
+                self.selectionError = L("只能导入 .ipa 文件")
+                return
+            }
+            self.importIPAs(from: urls)
+        }
+    }
+
+    nonisolated private static func receiveSharedIPAs(port: UInt16) -> [URL] {
+        var fd: Int32 = -1
+        for _ in 0..<50 {
+            let candidate = socket(AF_INET, SOCK_STREAM, 0)
+            if candidate < 0 { return [] }
+            var addr = sockaddr_in()
+            addr.sin_len = UInt8(MemoryLayout<sockaddr_in>.size)
+            addr.sin_family = sa_family_t(AF_INET)
+            addr.sin_port = port.bigEndian
+            addr.sin_addr = in_addr(s_addr: inet_addr("127.0.0.1"))
+            let result = withUnsafePointer(to: &addr) { ptr in
+                ptr.withMemoryRebound(to: sockaddr.self, capacity: 1) { sock in
+                    connect(candidate, sock, socklen_t(MemoryLayout<sockaddr_in>.size))
+                }
+            }
+            if result == 0 {
+                fd = candidate
+                break
+            }
+            close(candidate)
+            usleep(100_000)
+        }
+        guard fd >= 0 else { return [] }
+        defer { close(fd) }
+        var timeout = timeval(tv_sec: 15, tv_usec: 0)
+        setsockopt(fd, SOL_SOCKET, SO_RCVTIMEO, &timeout, socklen_t(MemoryLayout<timeval>.size))
+        let directory = FileManager.default.temporaryDirectory
+            .appendingPathComponent("SharedTransfer-\(UUID().uuidString)", isDirectory: true)
+        return ShareTransfer.receive(fd: fd, into: directory)
     }
 
     /// Fallback handoff for share extensions that could not use the App Group:

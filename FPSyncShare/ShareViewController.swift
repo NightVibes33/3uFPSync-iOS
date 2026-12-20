@@ -12,10 +12,8 @@ final class ShareViewController: UIViewController {
     private var importedCount = 0
     private var failedCount = 0
     private var didComplete = false
-    private var usedPasteboard = false
-    private var pasteboardItems: [[String: Any]] = []
-    static let pasteboardType = "com.sociart.fpsync.ipa"
-    static let pasteboardNameType = "com.sociart.fpsync.ipa.name"
+    private var pendingFiles: [(name: String, url: URL)] = []
+    private var localServer: LocalIPAServer?
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -85,14 +83,8 @@ final class ShareViewController: UIViewController {
                                 // fall through to pasteboard handoff
                             }
                         }
-                        let data = try Data(contentsOf: tmp)
-                        try? FileManager.default.removeItem(at: tmp)
-                        let item: [String: Any] = [
-                            Self.pasteboardType: data,
-                            Self.pasteboardNameType: name,
-                        ]
                         DispatchQueue.main.async {
-                            self.pasteboardItems.append(item)
+                            self.pendingFiles.append((name: name, url: tmp))
                             self.importedCount += 1
                         }
                     } catch {
@@ -103,11 +95,11 @@ final class ShareViewController: UIViewController {
                 _ = semaphore.wait(timeout: .now() + 30)
             }
             DispatchQueue.main.async {
-                if !self.pasteboardItems.isEmpty {
-                    UIPasteboard.general.items = self.pasteboardItems
-                    self.usedPasteboard = true
+                if !self.pendingFiles.isEmpty {
+                    self.startLocalTransfer()
+                } else {
+                    self.finishImport()
                 }
-                self.finishImport()
             }
         }
     }
@@ -189,13 +181,42 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    /// App Group is unavailable: serve the files on 127.0.0.1 and open the
+    /// main app with `3ufpsync://receive?port=...`. The extension stays alive
+    /// until the app finishes streaming the files (or the 15s timeout fires).
+    private func startLocalTransfer() {
+        spinner.stopAnimating()
+        titleLabel.text = "正在传给 3uFPSync-iOS"
+        detailLabel.text = "共 \(importedCount) 个 IPA，请稍候…"
+        let server = LocalIPAServer(files: pendingFiles)
+        server.onFinish = { [weak self] in
+            guard let self else { return }
+            for file in self.pendingFiles { try? FileManager.default.removeItem(at: file.url) }
+            self.pendingFiles.removeAll()
+            self.localServer = nil
+            self.complete()
+        }
+        guard let port = server.start() else {
+            titleLabel.text = "传输失败"
+            detailLabel.text = "无法建立本地传输，请重试。"
+            doneButton.isHidden = false
+            return
+        }
+        localServer = server
+        guard let url = URL(string: "3ufpsync://receive?port=\(port)") else {
+            complete()
+            return
+        }
+        openContainingApp(url, waitForTransfer: true)
+    }
+
     private func finishImport() {
         spinner.stopAnimating()
         doneButton.isHidden = true
         if importedCount > 0 {
             titleLabel.text = "已导入 3uFPSync-iOS"
             detailLabel.text = "共 \(importedCount) 个 IPA，正在打开 3uFPSync-iOS…"
-            openContainingApp()
+            openContainingApp(URL(string: "3ufpsync://import")!, waitForTransfer: false)
         } else {
             titleLabel.text = "没有可导入的 IPA"
             detailLabel.text = failedCount > 0
@@ -211,9 +232,8 @@ final class ShareViewController: UIViewController {
     /// library on open and auto-selects the newly imported files.
     /// `NSExtensionContext.open` is preferred; Share extensions historically
     /// may decline it, so fall back to the responder-chain `openURL:` path.
-    private func openContainingApp() {
-        let target = usedPasteboard ? "3ufpsync://pasteboard" : "3ufpsync://import"
-        guard let url = URL(string: target), let context = extensionContext else {
+    private func openContainingApp(_ url: URL, waitForTransfer: Bool) {
+        guard let context = extensionContext else {
             complete()
             return
         }
@@ -224,35 +244,41 @@ final class ShareViewController: UIViewController {
             DispatchQueue.main.async {
                 guard let self, !self.didComplete else { return }
                 if opened {
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
-                        self?.complete()
+                    if !waitForTransfer {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                            self?.complete()
+                        }
                     }
                     return
                 }
-                self.openViaExtensionContext(url, context: context)
+                self.openViaExtensionContext(url, context: context, waitForTransfer: waitForTransfer)
             }
         }
     }
 
-    private func openViaExtensionContext(_ url: URL, context: NSExtensionContext) {
+    private func openViaExtensionContext(_ url: URL, context: NSExtensionContext, waitForTransfer: Bool) {
         context.open(url) { [weak self] success in
             DispatchQueue.main.async {
                 guard let self, !self.didComplete else { return }
                 if success {
-                    self.complete()
+                    if !waitForTransfer { self.complete() }
                 } else {
                     self.openURLViaResponderChain(url)
-                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                        self?.complete()
+                    if !waitForTransfer {
+                        DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                            self?.complete()
+                        }
                     }
                 }
             }
         }
-        DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
-            guard let self, !self.didComplete else { return }
-            self.openURLViaResponderChain(url)
-            DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
-                self?.complete()
+        if !waitForTransfer {
+            DispatchQueue.main.asyncAfter(deadline: .now() + 1.0) { [weak self] in
+                guard let self, !self.didComplete else { return }
+                self.openURLViaResponderChain(url)
+                DispatchQueue.main.asyncAfter(deadline: .now() + 0.4) { [weak self] in
+                    self?.complete()
+                }
             }
         }
     }

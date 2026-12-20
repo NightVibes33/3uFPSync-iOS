@@ -32,7 +32,14 @@ struct ContentView: View {
             if url.isFileURL {
                 model.importIPAs(from: [url])
             } else if url.scheme?.lowercased() == "3ufpsync" {
-                if url.host?.lowercased() == "pasteboard" {
+                let host = url.host?.lowercased()
+                if host == "receive" {
+                    let components = URLComponents(url: url, resolvingAgainstBaseURL: false)
+                    if let portString = components?.queryItems?.first(where: { $0.name == "port" })?.value,
+                       let port = UInt16(portString) {
+                        model.importFromLocalTransfer(port: port)
+                    }
+                } else if host == "pasteboard" {
                     model.importFromPasteboard()
                 } else {
                     model.reloadImportedIPAs()
