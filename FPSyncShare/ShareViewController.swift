@@ -139,11 +139,11 @@ final class ShareViewController: UIViewController {
                                     completion: @escaping (URL?, String?) -> Void) {
         provider.loadItem(forTypeIdentifier: typeIdentifier, options: nil) { item, _ in
             if let url = item as? URL {
-                completion(url, provider.suggestedName)
+                Self.copySecurityScoped(url, completion: completion, suggestedName: provider.suggestedName)
                 return
             }
             if let nsURL = item as? NSURL {
-                completion(nsURL as URL, provider.suggestedName)
+                Self.copySecurityScoped(nsURL as URL, completion: completion, suggestedName: provider.suggestedName)
                 return
             }
             if let data = item as? Data {
@@ -174,6 +174,21 @@ final class ShareViewController: UIViewController {
         }
     }
 
+    private static func copySecurityScoped(_ url: URL,
+                                          completion: @escaping (URL?, String?) -> Void,
+                                          suggestedName: String?) {
+        let didAccess = url.startAccessingSecurityScopedResource()
+        defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
+        let tmp = FileManager.default.temporaryDirectory
+            .appendingPathComponent("share-url-\(UUID().uuidString).ipa")
+        do {
+            try FileManager.default.copyItem(at: url, to: tmp)
+            completion(tmp, suggestedName ?? url.lastPathComponent)
+        } catch {
+            completion(nil, nil)
+        }
+    }
+
     private func finishImport() {
         spinner.stopAnimating()
         doneButton.isHidden = true
@@ -183,7 +198,9 @@ final class ShareViewController: UIViewController {
             openContainingApp()
         } else {
             titleLabel.text = "没有可导入的 IPA"
-            detailLabel.text = failedCount > 0 ? "只能分享 .ipa 文件。" : "请选择 .ipa 文件后重试。"
+            detailLabel.text = failedCount > 0
+                ? "读取到 \(failedCount) 个附件，但无法读取为 IPA；请确认分享的是 .ipa 文件。"
+                : "请选择 .ipa 文件后重试。"
             DispatchQueue.main.asyncAfter(deadline: .now() + 0.8) { [weak self] in
                 self?.complete()
             }
