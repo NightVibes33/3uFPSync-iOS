@@ -23,7 +23,7 @@ enum ShareTransfer {
             guard let base = raw.bindMemory(to: UInt8.self).baseAddress else { return false }
             var offset = 0
             while offset < data.count {
-                let n = send(fd, base + offset, data.count - offset, 0)
+                let n = Darwin.send(fd, base + offset, data.count - offset, 0)
                 if n <= 0 {
                     if errno == EINTR { continue }
                     return false
@@ -43,7 +43,7 @@ enum ShareTransfer {
         var buffer = [UInt8](repeating: 0, count: min(count, 256 * 1024))
         while remaining > 0 {
             let want = min(remaining, buffer.count)
-            let n = buffer.withUnsafeMutableBytes { recv(fd, $0.baseAddress, want, 0) }
+            let n = buffer.withUnsafeMutableBytes { Darwin.recv(fd, $0.baseAddress, want, 0) }
             if n <= 0 {
                 if n < 0 && errno == EINTR { continue }
                 return nil
