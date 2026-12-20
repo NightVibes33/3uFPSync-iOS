@@ -33,6 +33,14 @@ English | [简体中文](README.md)
 
 **Why?** The key (keybag entry) written into the phone by 3u authorization corresponds to the c1f2 credentials. Only packages encrypted with c1f2 can be converted by the app into a format that matches this key; packages encrypted with another account's key do not have the original key and cannot be converted.
 
+## About the Source Credential
+
+- The source credential is an **Apple ID–level FairPlay account credential** (16 bytes, 32 hex characters); it is not a device UDID, a device key, or an Apple ID password.
+- Any jailbroken device signed in to the **same Apple ID that downloaded the IPA** can be used to export a working credential; the app only uses the 32-hex value and does not care which device exported it.
+- A credential exported from a device signed in to a different Apple ID cannot decrypt this IPA; the app reports "This IPA's SINF cannot be decrypted with the provided source credential (wrong credential or not the matching account's package)".
+- It must be the **raw 16-byte credential** exported by the tool (32-hex, or `credential.bin` converted to hex); a device-bound encrypted blob, Apple ID password, or other key will not work.
+- The credential is stored only in the local Keychain and is never uploaded.
+
 ## How to Use
 
 1. Open 3uFPSync-iOS and complete pairing in "Settings" (on iOS 27, wireless pairing is recommended).
@@ -49,7 +57,7 @@ English | [简体中文](README.md)
 ## Known Limitations
 
 - Installation requires a **remote pairing record** (wireless pairing or an imported remote pairing file); a traditional lockdown pairing file can only be used to read information, not to complete installation.
-- Only encrypted IPAs whose `priv` can be **opened with c1f2 credentials** and whose SINF format is compatible are supported; regular packages downloaded from 3uTools fall into this category, but SINF versions/structures may differ between apps and have not been verified individually. Original packages from your own Apple ID, already-decrypted packages, and packages with a special or unreadable SINF format do not work.
+- Encrypted IPAs whose `priv` can be opened with **c1f2 credentials or the source credential entered in Settings**, and whose SINF format is compatible, are supported. Regular packages downloaded from 3uTools fall into the first category; SINF versions/structures may differ between apps and have not been verified individually. Original packages without a matching source credential, already-decrypted packages, and packages with a special or unreadable SINF format do not work.
 - The 3u service (`a2-s.3u.com`) must be available, and the device must already be authorized.
 - The first time the built-in loopback is turned on, you must allow the VPN configuration in the system prompt; when re-signing the IPA, you must include the entitlements described below.
 - If the built-in loopback VPN is running on the phone during installation, turn it off before installing the new app version.
