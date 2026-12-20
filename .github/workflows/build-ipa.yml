@@ -23,6 +23,8 @@ jobs:
           echo "Selected Xcode major: $MAJOR"
           test "$MAJOR" = "27"
           xcrun --sdk iphoneos --show-sdk-version
+      - name: Check L10n translations
+        run: python3 Scripts/check-l10n.py
       - name: Run protocol tests
         run: |
           set -e
