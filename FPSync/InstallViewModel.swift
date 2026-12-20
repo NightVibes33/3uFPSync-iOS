@@ -3,6 +3,11 @@ import Foundation
 import SwiftUI
 import UIKit
 
+enum SharePasteboard {
+    static let type = "com.sociart.fpsync.ipa"
+    static let nameType = "com.sociart.fpsync.ipa.name"
+}
+
 /// A user-imported IPA stored in the shared library so the background install
 /// task keeps file access after the document picker's security scope ends.
 struct SelectedIPA: Identifiable, Equatable, Sendable {
@@ -329,6 +334,34 @@ final class InstallViewModel: ObservableObject {
                 self.selectionError = String(format: L("部分 IPA 导入失败：%@"), failures[0])
             }
         }
+    }
+
+    /// Fallback handoff for share extensions that could not use the App Group:
+    /// the extension puts IPA bytes on UIPasteboard and opens
+    /// `3ufpsync://pasteboard`; the app turns them into normal imported files.
+    func importFromPasteboard() {
+        guard !isInstalling else { return }
+        let items = UIPasteboard.general.items
+        var urls: [URL] = []
+        for item in items {
+            guard let data = item[SharePasteboard.type] as? Data else { continue }
+            let rawName = item[SharePasteboard.nameType] as? String ?? "shared.ipa"
+            let name = rawName.lowercased().hasSuffix(".ipa") ? rawName : rawName + ".ipa"
+            let tmp = FileManager.default.temporaryDirectory
+                .appendingPathComponent("pb-\(UUID().uuidString).ipa")
+            do {
+                try data.write(to: tmp, options: .atomic)
+                urls.append(tmp)
+            } catch {
+                continue
+            }
+        }
+        if urls.isEmpty {
+            selectionError = L("只能导入 .ipa 文件")
+            return
+        }
+        UIPasteboard.general.items = []
+        importIPAs(from: urls)
     }
 
     func toggleSelection(for ipa: SelectedIPA) {

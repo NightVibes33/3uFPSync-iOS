@@ -12,6 +12,10 @@ final class ShareViewController: UIViewController {
     private var importedCount = 0
     private var failedCount = 0
     private var didComplete = false
+    private var usedPasteboard = false
+    private var pasteboardItems: [[String: Any]] = []
+    static let pasteboardType = "com.sociart.fpsync.ipa"
+    static let pasteboardNameType = "com.sociart.fpsync.ipa.name"
 
     override func viewDidLoad() {
         super.viewDidLoad()
@@ -56,15 +60,6 @@ final class ShareViewController: UIViewController {
             finishImport()
             return
         }
-        guard ImportedIPAStore.containerURL != nil else {
-            DispatchQueue.main.async {
-                self.spinner.stopAnimating()
-                self.titleLabel.text = "无法导入"
-                self.detailLabel.text = "分享扩展缺少 App Group 权限，请使用包含 FPSyncShare.entitlements 的签名重新安装。"
-                self.doneButton.isHidden = false
-            }
-            return
-        }
         DispatchQueue.global(qos: .userInitiated).async {
             for provider in providers {
                 let semaphore = DispatchSemaphore(value: 0)
@@ -80,9 +75,26 @@ final class ShareViewController: UIViewController {
                         .appendingPathComponent("share-\(UUID().uuidString).ipa")
                     do {
                         try FileManager.default.copyItem(at: url, to: tmp)
-                        _ = try ImportedIPAStore.importFile(from: tmp, originalName: name)
+                        if ImportedIPAStore.containerURL != nil {
+                            do {
+                                _ = try ImportedIPAStore.importFile(from: tmp, originalName: name)
+                                try? FileManager.default.removeItem(at: tmp)
+                                DispatchQueue.main.async { self.importedCount += 1 }
+                                return
+                            } catch {
+                                // fall through to pasteboard handoff
+                            }
+                        }
+                        let data = try Data(contentsOf: tmp)
                         try? FileManager.default.removeItem(at: tmp)
-                        DispatchQueue.main.async { self.importedCount += 1 }
+                        let item: [String: Any] = [
+                            Self.pasteboardType: data,
+                            Self.pasteboardNameType: name,
+                        ]
+                        DispatchQueue.main.async {
+                            self.pasteboardItems.append(item)
+                            self.importedCount += 1
+                        }
                     } catch {
                         try? FileManager.default.removeItem(at: tmp)
                         DispatchQueue.main.async { self.failedCount += 1 }
@@ -90,7 +102,13 @@ final class ShareViewController: UIViewController {
                 }
                 _ = semaphore.wait(timeout: .now() + 30)
             }
-            DispatchQueue.main.async { self.finishImport() }
+            DispatchQueue.main.async {
+                if !self.pasteboardItems.isEmpty {
+                    UIPasteboard.general.items = self.pasteboardItems
+                    self.usedPasteboard = true
+                }
+                self.finishImport()
+            }
         }
     }
 
@@ -177,7 +195,8 @@ final class ShareViewController: UIViewController {
     /// `NSExtensionContext.open` is preferred; Share extensions historically
     /// may decline it, so fall back to the responder-chain `openURL:` path.
     private func openContainingApp() {
-        guard let url = URL(string: "3ufpsync://import"), let context = extensionContext else {
+        let target = usedPasteboard ? "3ufpsync://pasteboard" : "3ufpsync://import"
+        guard let url = URL(string: target), let context = extensionContext else {
             complete()
             return
         }

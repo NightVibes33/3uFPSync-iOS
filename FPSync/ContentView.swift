@@ -32,7 +32,11 @@ struct ContentView: View {
             if url.isFileURL {
                 model.importIPAs(from: [url])
             } else if url.scheme?.lowercased() == "3ufpsync" {
-                model.reloadImportedIPAs()
+                if url.host?.lowercased() == "pasteboard" {
+                    model.importFromPasteboard()
+                } else {
+                    model.reloadImportedIPAs()
+                }
             }
         }
         .onChange(of: scenePhase) { _, phase in
