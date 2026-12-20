@@ -217,6 +217,24 @@ final class ShareViewController: UIViewController {
             complete()
             return
         }
+        // iOS 27 blocks openURL: from Share extensions; open the host app
+        // through LSApplicationWorkspace like LiveContainer/HotBox do.
+        DispatchQueue.global(qos: .userInitiated).async { [weak self] in
+            let opened = FPOpenMainApp(url)
+            DispatchQueue.main.async {
+                guard let self, !self.didComplete else { return }
+                if opened {
+                    DispatchQueue.main.asyncAfter(deadline: .now() + 0.3) { [weak self] in
+                        self?.complete()
+                    }
+                    return
+                }
+                self.openViaExtensionContext(url, context: context)
+            }
+        }
+    }
+
+    private func openViaExtensionContext(_ url: URL, context: NSExtensionContext) {
         context.open(url) { [weak self] success in
             DispatchQueue.main.async {
                 guard let self, !self.didComplete else { return }
