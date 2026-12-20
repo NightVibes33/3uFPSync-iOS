@@ -67,10 +67,18 @@ enum IPAPersonalizer {
                             log: @escaping (String) -> Void) throws -> IPAPersonalizeResult {
         log("打开 IPA：\(ipaURL.lastPathComponent)")
         let trimmedSource = sourceCredentialHex?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let sourceCredential = (trimmedSource?.isEmpty ?? true) ? nil : trimmedSource
-        if let sourceCredential {
-            _ = try SINFProcessor.credentialBytes(sourceCredential)
-            log("已提供源凭证（\(sourceCredential.count) 位十六进制），仅在 c1f2 无法解开 priv 时使用")
+        let candidateSource = (trimmedSource?.isEmpty ?? true) ? nil : trimmedSource
+        let sourceCredential: String?
+        if let candidateSource {
+            if (try? SINFProcessor.credentialBytes(candidateSource)) != nil {
+                sourceCredential = candidateSource
+                log("已提供源凭证（\(candidateSource.count) 位十六进制），仅在 c1f2 无法解开 priv 时使用")
+            } else {
+                sourceCredential = nil
+                log("源凭证格式无效（需 32 位十六进制），已忽略")
+            }
+        } else {
+            sourceCredential = nil
         }
         let archive: ZipArchive
         do {

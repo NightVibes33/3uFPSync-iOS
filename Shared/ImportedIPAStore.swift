@@ -1,8 +1,7 @@
 import Foundation
 
-/// An IPA imported into the app (or handed over by the share extension).
-/// Files live in the shared App Group container so both the app and the
-/// `FPSyncShare` extension can add to the same library.
+/// An IPA imported into the app.
+/// Files live in the shared App Group container when available.
 struct ImportedIPARecord: Codable, Identifiable, Equatable, Sendable {
     let id: UUID
     let storedName: String
@@ -17,6 +16,24 @@ struct ImportedIPARecord: Codable, Identifiable, Equatable, Sendable {
 
 enum ImportedIPAStore {
     static let appGroupID = "group.com.sociart.fpsync"
+    /// Refuse single IPAs larger than 4 GiB (ZIP64 is not supported anyway).
+    static let maxImportBytes: Int64 = 4 * 1024 * 1024 * 1024
+    private static let spaceMarginBytes: Int64 = 64 * 1024 * 1024
+
+    enum ImportError: LocalizedError {
+        case tooLarge(Int64)
+        case notEnoughSpace(needed: Int64, available: Int64)
+
+        var errorDescription: String? {
+            switch self {
+            case .tooLarge(let bytes):
+                return String(format: "IPA 过大（%lld 字节），上限为 4 GiB", bytes)
+            case .notEnoughSpace(let needed, let available):
+                return String(format: "存储空间不足：需要约 %lld MB，可用 %lld MB",
+                              needed / (1024 * 1024), available / (1024 * 1024))
+            }
+        }
+    }
 
     static var containerURL: URL? {
         FileManager.default.containerURL(forSecurityApplicationGroupIdentifier: appGroupID)
@@ -56,25 +73,55 @@ enum ImportedIPAStore {
     }
 
     /// Copy `url` into the shared library and append a record.
+    /// Duplicate name + size imports return the existing record instead of
+    /// copying the IPA again. Size and free-space are checked up front.
     @discardableResult
     static func importFile(from url: URL, originalName: String? = nil) throws -> ImportedIPARecord {
-        try ensureDirectory()
         let didAccess = url.startAccessingSecurityScopedResource()
         defer { if didAccess { url.stopAccessingSecurityScopedResource() } }
         let name = originalName ?? url.lastPathComponent
+        let values = try? url.resourceValues(forKeys: [.fileSizeKey])
+        let size = Int64(values?.fileSize ?? 0)
+        if size > maxImportBytes {
+            throw ImportError.tooLarge(size)
+        }
+        if let existing = loadRecords().first(where: {
+            $0.originalName == name && $0.byteCount == size
+        }) {
+            return existing
+        }
+        try ensureDirectory()
+        if let capacity = (try? directoryURL.resourceValues(
+            forKeys: [.volumeAvailableCapacityForImportantUsageKey]
+        ))?.volumeAvailableCapacityForImportantUsage,
+           capacity >= 0, capacity < size + spaceMarginBytes {
+            throw ImportError.notEnoughSpace(needed: size + spaceMarginBytes, available: capacity)
+        }
         let id = UUID()
         let storedName = "\(id.uuidString).ipa"
         let destination = directoryURL.appendingPathComponent(storedName)
-        try FileManager.default.copyItem(at: url, to: destination)
-        let values = try? destination.resourceValues(forKeys: [.fileSizeKey])
+        do {
+            try FileManager.default.copyItem(at: url, to: destination)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
+        let copiedValues = try? destination.resourceValues(forKeys: [.fileSizeKey])
+        let copiedFileSize = copiedValues?.fileSize ?? 0
+        let byteCount: Int64 = copiedFileSize > 0 ? Int64(copiedFileSize) : size
         let record = ImportedIPARecord(id: id,
                                        storedName: storedName,
                                        originalName: name,
-                                       byteCount: Int64(values?.fileSize ?? 0),
+                                       byteCount: byteCount,
                                        addedAt: Date())
         var records = loadRecords()
         records.append(record)
-        try saveRecords(records)
+        do {
+            try saveRecords(records)
+        } catch {
+            try? FileManager.default.removeItem(at: destination)
+            throw error
+        }
         return record
     }
 

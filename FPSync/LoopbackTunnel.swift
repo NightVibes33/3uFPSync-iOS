@@ -240,10 +240,21 @@ final class LoopbackTunnel: ObservableObject {
         let proto = (manager.protocolConfiguration as? NETunnelProviderProtocol)
             ?? NETunnelProviderProtocol()
         proto.providerBundleIdentifier = id
-        proto.serverAddress = "10.7.0.1"
+        let rawPeer = (UserDefaults.standard.string(forKey: "peerIP") ?? "")
+            .trimmingCharacters(in: .whitespacesAndNewlines)
+        let peerCIDR: String
+        let serverAddress: String
+        if !rawPeer.isEmpty, InstallEngine.isValidIPv4(rawPeer) {
+            peerCIDR = rawPeer + "/32"
+            serverAddress = rawPeer
+        } else {
+            peerCIDR = TunnelConstants.defaultPeerIP
+            serverAddress = "10.7.0.1"
+        }
+        proto.serverAddress = serverAddress
         proto.providerConfiguration = [
             TunnelConstants.ifaceIPConfigurationKey: TunnelConstants.defaultIfaceIP,
-            TunnelConstants.peerIPConfigurationKey: TunnelConstants.defaultPeerIP,
+            TunnelConstants.peerIPConfigurationKey: peerCIDR,
         ]
         manager.protocolConfiguration = proto
         manager.localizedDescription = TunnelConstants.configurationName

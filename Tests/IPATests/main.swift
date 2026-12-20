@@ -134,6 +134,45 @@ private func reorderedAtomsSINF(original: Data, credentialHex: String,
                              trailerLength: decrypted.trailerLength)
 }
 
+/// A SINF with 4-byte inner `user`/`key ` selector atoms inserted before the
+/// existing atoms, as some App Store packages have.
+private func innerSelectorSINF(original: Data, credentialHex: String,
+                               decrypted: SINFDecrypted) throws -> Data {
+    let clear = decrypted.clear
+    let atoms = try SINFAtomCodec.parseInner(clear)
+    guard let first = atoms.first, let last = atoms.last else {
+        throw IPAPersonalizerError.sinfMalformed("sample inner atoms missing")
+    }
+    let firstStart = first.payloadOffset - 8
+    let lastEnd = last.payloadOffset + last.payloadLength
+    let before = Array(clear[..<firstStart])
+    let rest = Array(clear[firstStart..<lastEnd])
+    func atom(_ type: String, _ payload: [UInt8]) -> [UInt8] {
+        let size = UInt32(8 + payload.count)
+        return [UInt8((size >> 24) & 0xFF), UInt8((size >> 16) & 0xFF),
+                UInt8((size >> 8) & 0xFF), UInt8(size & 0xFF)]
+            + Array(type.utf8) + payload
+    }
+    let added = atom("user", [0x11, 0x22, 0x33, 0x44]) + atom("key ", [0x00, 0x00, 0x00, 0x02])
+    let newClear = before + added + rest
+    return try replacingPriv(original: original, clear: newClear, credentialHex: credentialHex,
+                             outName: Array(decrypted.name.utf8), iviv: decrypted.iviv,
+                             trailerLength: decrypted.trailerLength)
+}
+
+/// A SINF whose outer `priv` payload is truncated to a malformed length.
+private func truncatedPrivSINF(original: Data) throws -> Data {
+    let bytes = [UInt8](original)
+    let roots = try SINFAtomCodec.parse(bytes)
+    var rootChildren = try SINFAtomCodec.parse(roots[0].payload)
+    let schiIndex = rootChildren.firstIndex(where: { $0.type == "schi" })!
+    var schiAtoms = try SINFAtomCodec.parse(rootChildren[schiIndex].payload)
+    let privIndex = schiAtoms.firstIndex(where: { $0.type == "priv" })!
+    schiAtoms[privIndex].payload = Array(schiAtoms[privIndex].payload.prefix(20))
+    rootChildren[schiIndex].payload = try SINFAtomCodec.serialize(schiAtoms)
+    return Data(try SINFAtomCodec.serialize([SINFAtom(type: "sinf", payload: try SINFAtomCodec.serialize(rootChildren))]))
+}
+
 private func testLE16(_ value: UInt16) -> Data {
     Data([UInt8(value & 0xFF), UInt8((value >> 8) & 0xFF)])
 }
@@ -274,6 +313,49 @@ private func runTests() throws {
     let staleNameBytes = Array(staleDec.clear[staleNameAtom.payloadOffset..<(staleNameAtom.payloadOffset + staleNameAtom.payloadLength)])
     let firstZero = staleNameBytes.firstIndex(of: 0) ?? staleNameBytes.count
     expect(String(decoding: staleNameBytes[..<firstZero], as: UTF8.self) == "Anonymous", "inner name rewritten to Anonymous")
+
+    // 无效格式的源凭证应被忽略，不能阻断 c1f2 流程
+    let invalidSource = try SINFProcessor.process(sinfData: inputSINF,
+                                                  credentialHex: IPAPersonalizer.credentialHex,
+                                                  sourceCredentialHex: "not-a-credential",
+                                                  log: { _ in })
+    expect(!invalidSource.modified, "invalid source credential is ignored for c1f2 SINF")
+    let invalidSourceResult = try IPAPersonalizer.personalize(ipaURL: sampleURL, outputURL: outputURL,
+                                                             sourceCredentialHex: "not-a-credential",
+                                                             log: { _ in })
+    expect(invalidSourceResult.skippedSINFs == 1 && invalidSourceResult.modifiedSINFs == 0,
+           "invalid source credential does not block personalizer")
+
+    // 4 字节内层 selector 排在 16 字节 work key 前：不能误判为缺少 work key
+    let withInnerSelectors = try innerSelectorSINF(original: inputSINF,
+                                                   credentialHex: IPAPersonalizer.credentialHex,
+                                                   decrypted: originalDec)
+    let innerSelectorDec = try SINFProcessor.decrypt(sinfData: withInnerSelectors,
+                                                     credentialHex: IPAPersonalizer.credentialHex)
+    expect(innerSelectorDec.clear.count > 0, "inner selector atoms accepted by layout validation")
+    let innerSelectorOutcome = try SINFProcessor.process(sinfData: withInnerSelectors,
+                                                         credentialHex: IPAPersonalizer.credentialHex,
+                                                         log: { _ in })
+    expect(innerSelectorOutcome.modified, "non-target inner selector SINF is rewritten")
+    let innerSelectorCheck = try SINFProcessor.decrypt(sinfData: innerSelectorOutcome.data,
+                                                       credentialHex: IPAPersonalizer.credentialHex)
+    expect(innerSelectorCheck.user == SINFProcessor.targetUser
+            && innerSelectorCheck.key == SINFProcessor.targetKey,
+           "inner selector SINF selector rewritten to target")
+
+    // 结构错误不能被源凭证回退掩盖成“凭证不匹配”
+    let malformed = try truncatedPrivSINF(original: inputSINF)
+    do {
+        _ = try SINFProcessor.process(sinfData: malformed,
+                                      credentialHex: IPAPersonalizer.credentialHex,
+                                      sourceCredentialHex: "00112233445566778899aabbccddeeff",
+                                      log: { _ in })
+        failures += 1
+        print("FAIL - malformed SINF should throw")
+    } catch {
+        expect(error.localizedDescription.contains("priv 长度不受支持"),
+               "malformed SINF error not masked by source credential")
+    }
 
     // 错误 credential 必须给出指定中文错误
     do {

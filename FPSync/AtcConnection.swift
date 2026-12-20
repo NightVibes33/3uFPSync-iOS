@@ -246,6 +246,50 @@ final class AtcConnection {
     }
 }
 
+/// Background watchdog for a blocking connection read. Closes the transport
+/// on timeout or cancel. `stop()` waits for the thread to exit, so callers can
+/// safely free the underlying stream afterwards.
+final class ConnectionWatchdog {
+    private let connection: AtcConnection
+    private let cancelToken: CancelToken
+    private let deadline: TimeInterval
+    private let group = DispatchGroup()
+    private let lock = NSLock()
+    private var stopped = false
+
+    init(connection: AtcConnection, cancelToken: CancelToken, deadline: TimeInterval) {
+        self.connection = connection
+        self.cancelToken = cancelToken
+        self.deadline = deadline
+        group.enter()
+        let group = self.group
+        DispatchQueue.global(qos: .utility).async { [weak self] in
+            defer { group.leave() }
+            while true {
+                guard let self else { return }
+                self.lock.lock()
+                let isStopped = self.stopped
+                self.lock.unlock()
+                if isStopped { return }
+                if self.cancelToken.isCancelled
+                    || ProcessInfo.processInfo.systemUptime >= self.deadline {
+                    self.connection.forceClose()
+                    return
+                }
+                usleep(100_000)
+            }
+        }
+    }
+
+    /// Stop watching and block until the watchdog thread has exited.
+    func stop() {
+        lock.lock()
+        stopped = true
+        lock.unlock()
+        group.wait()
+    }
+}
+
 enum AtcHandshake {
     struct Outcome {
         let readyGrappa: Data?
@@ -254,21 +298,6 @@ enum AtcHandshake {
     struct Failure: LocalizedError {
         let message: String
         var errorDescription: String? { message }
-    }
-
-    private final class WatchFlag {
-        private let lock = NSLock()
-        private var stoppedFlag = false
-        func stop() {
-            lock.lock()
-            stoppedFlag = true
-            lock.unlock()
-        }
-        var stopped: Bool {
-            lock.lock()
-            defer { lock.unlock() }
-            return stoppedFlag
-        }
     }
 
     /// Read startup messages, send `RequestingSync`, wait for `ReadyForSync`.
@@ -286,17 +315,9 @@ enum AtcHandshake {
         // the Date >= Date overlay symbol was left unbound in the signed
         // binary and calling it jumped to address 0.
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        let watchFlag = WatchFlag()
-        DispatchQueue.global(qos: .utility).async {
-            while !watchFlag.stopped {
-                if cancelToken.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
-                    connection.forceClose()
-                    break
-                }
-                usleep(200_000)
-            }
-        }
-        defer { watchFlag.stop() }
+        let watchdog = ConnectionWatchdog(connection: connection, cancelToken: cancelToken,
+                                          deadline: deadline)
+        defer { watchdog.stop() }
 
         // 0. RSD shim services require RSDCheckin before they speak the
         // service protocol (4-byte big-endian length + XML plist).
@@ -406,26 +427,32 @@ enum AtcHandshake {
             return .failure(Failure(message: "发送 FinishedSyncingMetadata 失败：\(error)"))
         }
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        let watchFlag = WatchFlag()
-        DispatchQueue.global(qos: .utility).async {
-            while !watchFlag.stopped {
-                if cancelToken.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
-                    connection.forceClose()
-                    break
-                }
-                usleep(200_000)
-            }
-        }
-        defer { watchFlag.stop() }
+        let watchdog = ConnectionWatchdog(connection: connection, cancelToken: cancelToken,
+                                          deadline: deadline)
+        defer { watchdog.stop() }
+        var sawSyncFinished = false
         for index in 0..<5 {
             if cancelToken.isCancelled {
                 return .failure(Failure(message: "已取消"))
             }
-            guard let message = connection.nextFrame() else { break }
-            log("ATC ← finish[\(index)] \(summary(message))")
-            if message["Command"] as? String == "SyncFinished" {
+            guard let message = connection.nextFrame() else {
+                if cancelToken.isCancelled {
+                    return .failure(Failure(message: "已取消"))
+                }
+                if connection.wasForceClosed
+                    || ProcessInfo.processInfo.systemUptime >= deadline {
+                    return .failure(Failure(message: "等待 SyncFinished 超时（\(Int(timeout)) 秒）"))
+                }
                 break
             }
+            log("ATC ← finish[\(index)] \(summary(message))")
+            if message["Command"] as? String == "SyncFinished" {
+                sawSyncFinished = true
+                break
+            }
+        }
+        if !sawSyncFinished {
+            log("ATC 未返回 SyncFinished（连接已关闭或达到读取上限），按已完成处理")
         }
         return .success(())
     }

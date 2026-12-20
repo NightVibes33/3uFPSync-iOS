@@ -48,7 +48,7 @@ final class ThreeUClient {
         }
         let region = ThreeUPack.step2Region(udidHex: hex)
         let body = ThreeUPack.makePack(region: region, kind: ThreeUPack.step2RequestKind)
-        log("3u step2 POST \(Self.endpoint.absoluteString) udid=\(Self.dashed(hex)) body=\(body.count) 字节")
+        log("3u step2 POST \(Self.endpoint.absoluteString) udid=\(ThreeUPack.maskedUDID(hex)) body=\(body.count) 字节")
 
         let response = try post(body: body, label: "step2", log: log)
         let result = try ThreeUPack.parseStep2Response(response)
@@ -108,11 +108,6 @@ final class ThreeUClient {
 
     private static func hexPrefix(_ data: Data, _ count: Int = 16) -> String {
         data.prefix(count).map { String(format: "%02x", $0) }.joined()
-    }
-
-    private static func dashed(_ hex: String) -> String {
-        guard hex.count == 24 else { return hex }
-        return "\(hex.prefix(8))-\(hex.dropFirst(8))"
     }
 
     // MARK: - Cookies
@@ -192,8 +187,8 @@ final class ThreeUClient {
             storeCookies(from: header)
         }
         log("\(label) HTTP \(box.status) len=\(data.count)"
-            + (box.setCookieHeaders.isEmpty ? "" : " set-cookie=\(box.setCookieHeaders.joined(separator: " | "))")
-            + (cookieHeader.isEmpty ? "" : " cookie=\(cookieHeader)"))
+            + (box.setCookieHeaders.isEmpty ? "" : " set-cookie=\(box.setCookieHeaders.count) 条")
+            + (cookieOrder.isEmpty ? "" : " cookies=[\(cookieOrder.joined(separator: ","))]"))
         guard (200..<300).contains(box.status) else {
             throw Failure(message: "\(label) HTTP \(box.status)")
         }

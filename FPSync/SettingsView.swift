@@ -8,7 +8,7 @@ struct SettingsView: View {
     @AppStorage("lockdownPort") private var lockdownPort = "62078"
     @AppStorage("remotePairingPort") private var remotePairingPort = "49152"
     @AppStorage("appLanguage") private var appLanguage = "system"
-    @AppStorage("sourceFairPlayCredential") private var sourceCredential = ""
+    @State private var sourceCredential = ""
     @State private var showPairingImporter = false
     @State private var showClearConfirmation = false
 
@@ -49,6 +49,15 @@ struct SettingsView: View {
                 Button(L("取消"), role: .cancel) { }
             } message: {
                 Text(L("清除后需要重新配对才能安装应用。"))
+            }
+            .task { sourceCredential = CredentialStore.load() }
+            .onChange(of: sourceCredential) { _, newValue in
+                let trimmed = newValue.trimmingCharacters(in: .whitespacesAndNewlines)
+                if trimmed.isEmpty {
+                    CredentialStore.delete()
+                } else if sourceCredentialIsValid {
+                    CredentialStore.save(trimmed)
+                }
             }
         }
     }

@@ -156,37 +156,6 @@ final class ZipArchive {
 
     // MARK: - Rewriting
 
-    /// 无 SINF 时按字节原样复制输入到输出。
-    static func passThrough(archive: ZipArchive, outputURL: URL) throws {
-        let tempURL = try makeTempURL(for: outputURL)
-        do {
-            let outHandle: FileHandle
-            do {
-                outHandle = try FileHandle(forWritingTo: tempURL)
-            } catch {
-                throw IPAPersonalizerError.ioFailed("无法打开临时文件：\(error.localizedDescription)")
-            }
-            do {
-                try ZipArchive.seek(archive.handle, 0, what: "输入文件")
-                var remaining = archive.fileSize
-                while remaining > 0 {
-                    let count = Int(min(remaining, 1024 * 1024))
-                    let chunk = try ZipArchive.readExact(archive.handle, count: count, what: "输入文件")
-                    try outHandle.write(contentsOf: chunk)
-                    remaining -= UInt64(count)
-                }
-                try outHandle.close()
-            } catch {
-                try? outHandle.close()
-                throw error
-            }
-            try replaceOutput(tempURL: tempURL, outputURL: outputURL)
-        } catch {
-            try? FileManager.default.removeItem(at: tempURL)
-            throw error
-        }
-    }
-
     static func writeRewritten(archive: ZipArchive, replacements: [Int: Data], outputURL: URL, log: (String) -> Void) throws {
         let tempURL = try makeTempURL(for: outputURL)
         let outHandle: FileHandle

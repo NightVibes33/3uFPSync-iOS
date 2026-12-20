@@ -91,6 +91,13 @@ enum ThreeUPack {
         return hex
     }
 
+    /// Mask a UDID for logs: keep the first 8 and last 4 hex characters.
+    static func maskedUDID(_ raw: String) -> String {
+        let hex = raw.replacingOccurrences(of: "-", with: "")
+        guard hex.count > 12 else { return "***" }
+        return "\(hex.prefix(8))…\(hex.suffix(4))"
+    }
+
     /// Step-2 region: `u32 len + ASCII UDID` (hex chars, no dashes).
     static func step2Region(udidHex: String) -> Data {
         let ascii = Data(udidHex.utf8)

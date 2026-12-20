@@ -7,13 +7,6 @@ import IDevice
 // afsync.rs/.sig → FinishedSyncingMetadata → IPA repersonalize (for imported
 // IPAs) → upload to /PublicStaging → InstallationProxy install.
 
-private final class StreamWatchFlag {
-    private let lock = NSLock()
-    private var stoppedFlag = false
-    func stop() { lock.lock(); stoppedFlag = true; lock.unlock() }
-    var stopped: Bool { lock.lock(); defer { lock.unlock() }; return stoppedFlag }
-}
-
 private struct InstallFailure: LocalizedError {
     let message: String
     var errorDescription: String? { message }
@@ -104,7 +97,7 @@ extension InstallEngine {
             let fpCert = info.fairPlayCertificate ?? Data()
             let fpDeviceType = UInt32(info.fairPlayDeviceType ?? 0)
             let keyTypeSupport = UInt32(info.keyTypeSupportVersion ?? 0)
-            log("设备：\(info.productType ?? "?") iOS \(info.productVersion ?? "?") UDID \(udid) "
+            log("设备：\(info.productType ?? "?") iOS \(info.productVersion ?? "?") UDID \(ThreeUPack.maskedUDID(udid)) "
                 + "FairPlay 证书 \(fpCert.count) 字节 设备类型 \(fpDeviceType) KeyType \(keyTypeSupport)")
             onEvent(.progress(1.0))
             try checkCancelled()
@@ -187,7 +180,9 @@ extension InstallEngine {
             // MARK: - Upload
             stageEvent(.upload, L("正在上传安装包…"))
             AfcIO.makeDirectory(client: afc, path: "/PublicStaging")
-            let remotePath = "/PublicStaging/fpsync-\(UUID().uuidString).ipa"
+            // 固定文件名：先删掉上次异常退出可能留下的同名包，再上传。
+            let remotePath = "/PublicStaging/fpsync-staging.ipa"
+            AfcIO.remove(client: afc, path: remotePath)
             defer { AfcIO.remove(client: afc, path: remotePath) }
 
             let writeHandle = try AfcIO.openWrite(client: afc, path: remotePath)
@@ -221,10 +216,14 @@ extension InstallEngine {
 
             // MARK: - Install
             stageEvent(.install, L("正在安装…"))
+            let ipaSizeBytes = (try? ipaToInstall.resourceValues(forKeys: [.fileSizeKey]))?.fileSize ?? 0
+            let ipaSizeMB = Double(max(1, ipaSizeBytes)) / (1024 * 1024)
+            let installTimeout = min(900, max(180, 180 + ipaSizeMB * 0.5))
+            log("安装阶段超时 \(Int(installTimeout)) 秒（IPA \(Int(ipaSizeMB)) MB）")
             func runInstall() throws -> Bool {
                 try installPackageRaw(adapter: adapter, handshake: handshake,
                                       remotePath: remotePath, bundleIdentifier: bundleID,
-                                      cancelToken: cancelToken, log: log,
+                                      timeout: installTimeout, cancelToken: cancelToken, log: log,
                                       onProgress: { onEvent(.progress($0)) })
             }
             var skipped = false
@@ -360,6 +359,7 @@ extension InstallEngine {
     /// Returns true when the app was already installed and installation was skipped.
     private static func installPackageRaw(adapter: OpaquePointer, handshake: OpaquePointer,
                                           remotePath: String, bundleIdentifier: String?,
+                                          timeout: TimeInterval,
                                           cancelToken: CancelToken,
                                           log: @escaping (String) -> Void,
                                           onProgress: @escaping (Double) -> Void) throws -> Bool {
@@ -391,19 +391,10 @@ extension InstallEngine {
             break
         }
 
-        let timeout: TimeInterval = 180
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
-        let watchFlag = StreamWatchFlag()
-        DispatchQueue.global(qos: .utility).async {
-            while !watchFlag.stopped {
-                if cancelToken.isCancelled || ProcessInfo.processInfo.systemUptime >= deadline {
-                    connection.forceClose()
-                    break
-                }
-                usleep(200_000)
-            }
-        }
-        defer { watchFlag.stop() }
+        let watchdog = ConnectionWatchdog(connection: connection, cancelToken: cancelToken,
+                                          deadline: deadline)
+        defer { watchdog.stop() }
 
         func readReply(deadline: TimeInterval) throws -> [String: Any] {
             while true {

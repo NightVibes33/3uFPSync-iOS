@@ -140,26 +140,36 @@ enum SINFProcessor {
         let parsed = try parseStructure(originalBytes)
         let targetCredentialHex = credentialHex
         let trimmedSource = sourceCredentialHex?.trimmingCharacters(in: .whitespacesAndNewlines)
-        let providedSource = (trimmedSource?.isEmpty ?? true) ? nil : trimmedSource
-        if let providedSource, providedSource.lowercased() != targetCredentialHex.lowercased() {
-            _ = try credentialBytes(providedSource)
+        var usableSource = (trimmedSource?.isEmpty ?? true) ? nil : trimmedSource
+        if let candidate = usableSource,
+           candidate.lowercased() != targetCredentialHex.lowercased(),
+           (try? credentialBytes(candidate)) == nil {
+            log("提供的源凭证格式无效（需 32 位十六进制），已忽略")
+            usableSource = nil
         }
 
-        // 先尝试目标凭证（c1f2）；失败后再尝试调用方提供、用于解开原始 priv 的源凭证。
+        // 先尝试目标凭证（c1f2）。只有“凭证不对”才回退到源凭证；
+        // 结构损坏等错误直接抛出，避免被误报成源凭证错误。
         var decrypted: SINFDecrypted?
         var usedTargetCredential = false
         var targetError: Error?
         do {
             decrypted = try decrypt(parsed: parsed, credentialHex: targetCredentialHex)
             usedTargetCredential = true
+        } catch let error as IPAPersonalizerError {
+            if case .sinfNotC1F2 = error {
+                targetError = error
+            } else {
+                throw error
+            }
         } catch {
-            targetError = error
+            throw error
         }
         if decrypted == nil,
-           let providedSource,
-           providedSource.lowercased() != targetCredentialHex.lowercased() {
+           let usableSource,
+           usableSource.lowercased() != targetCredentialHex.lowercased() {
             do {
-                decrypted = try decrypt(parsed: parsed, credentialHex: providedSource)
+                decrypted = try decrypt(parsed: parsed, credentialHex: usableSource)
                 log("c1f2 无法解开 priv，改用提供的源凭证解密")
             } catch {
                 throw IPAPersonalizerError.sourceCredentialMismatch
@@ -333,16 +343,14 @@ enum SINFProcessor {
     /// Validates the decrypted inner atom layout by name rather than fixed offsets,
     /// so SINF records with a different atom order or version still work.
     private static func validateInnerAtoms(_ atoms: [SINFAtomCodec.InnerAtom]) throws {
-        func payloadLength(_ type: String) -> Int? {
-            atoms.first(where: { $0.type == type })?.payloadLength
-        }
-        guard let keyLength = payloadLength("key "), keyLength == 16 else {
+        // `key ` 可能同时出现 4 字节 selector 和 16 字节 work key，必须按长度找后者。
+        guard atoms.contains(where: { $0.type == "key " && $0.payloadLength == 16 }) else {
             throw IPAPersonalizerError.sinfMalformed("priv 明文缺少 16 字节 key atom")
         }
-        guard let ivivLength = payloadLength("iviv"), ivivLength == 16 else {
+        guard atoms.contains(where: { $0.type == "iviv" && $0.payloadLength == 16 }) else {
             throw IPAPersonalizerError.sinfMalformed("priv 明文缺少 16 字节 iviv atom")
         }
-        guard let nameLength = payloadLength("name"), nameLength > 0 else {
+        guard atoms.contains(where: { $0.type == "name" && $0.payloadLength > 0 }) else {
             throw IPAPersonalizerError.sinfMalformed("priv 明文缺少 name atom")
         }
     }
