@@ -829,7 +829,9 @@ final class InstallViewModel: ObservableObject {
                 + "lockdown 端口 \(lockdown.isEmpty ? "62078" : lockdown)，"
                 + "远程配对端口 \(remote.isEmpty ? "49152" : remote)")
         }
-        header.append("内置回环: \(loopback.isAvailable ? loopback.statusTitle : "不可用")")
+        header.append("内置回环: \(loopback.isAvailable ? loopback.statusTitle : "不可用")"
+            + "（配对端口探测：\(loopback.tunnelReachable ? "可达" : "不可达")）")
+        header.append("Wi-Fi: \(RemotePairingPortResolver.hasWiFiInterface() ? "已连接" : "未连接")")
         header.append("导出时间: \(DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .medium))")
         header.append(String(repeating: "-", count: 36))
         return (header + [logText]).joined(separator: "\n")

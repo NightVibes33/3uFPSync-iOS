@@ -32,7 +32,7 @@ final class LoopbackTunnel: ObservableObject {
     var isOn: Bool {
         status == .connected || status == .connecting || status == .reasserting
     }
-    var isTunnelConnected: Bool { isConnected || tunnelReachable }
+    var isTunnelConnected: Bool { tunnelReachable }
 
     var tunnelStatusTitle: String {
         if isTunnelConnected { return L("隧道已连接") }
@@ -108,15 +108,13 @@ final class LoopbackTunnel: ObservableObject {
     /// Probes the peer address (default 10.7.0.1:49152) to detect any tunnel,
     /// including external loopback apps that this app does not own.
     func probeTunnel() {
-        if isConnected {
-            tunnelReachable = true
-            return
-        }
         let defaults = UserDefaults.standard
         let rawIP = (defaults.string(forKey: "peerIP") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
         let host = rawIP.isEmpty ? TunnelConstants.defaultPeerIP.replacingOccurrences(of: "/32", with: "") : rawIP
         let rawPort = (defaults.string(forKey: "remotePairingPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-        let port = UInt16(rawPort) ?? 49152
+        let configuredPort = UInt16(rawPort) ?? 49152
+        let discovered = UInt16(defaults.integer(forKey: "effectiveRemotePairingPort"))
+        let port = discovered > 0 ? discovered : configuredPort
         probeGeneration += 1
         let generation = probeGeneration
         isProbing = true
@@ -125,11 +123,7 @@ final class LoopbackTunnel: ObservableObject {
             await MainActor.run { [weak self] in
                 guard let self, self.probeGeneration == generation else { return }
                 self.isProbing = false
-                if self.isConnected {
-                    self.tunnelReachable = true
-                } else {
-                    self.tunnelReachable = reachable
-                }
+                self.tunnelReachable = reachable
             }
         }
     }
