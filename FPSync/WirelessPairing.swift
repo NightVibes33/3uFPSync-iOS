@@ -60,7 +60,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
     }
 
     static var unsupportedHint: String {
-        "无线配对只支持 iOS 27 系统，当前系统是 \(systemVersionText)，请改用导入配对文件"
+        String(format: L("无线配对只支持 iOS 27 系统，当前系统是 %@，请改用导入配对文件"), String(systemVersionText))
     }
 
     var isRunning: Bool { phase == .advertising }
@@ -88,7 +88,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
     func start() {
         guard !isRunning else { return }
         guard !hostBusy else {
-            phase = .failed("上一次配对还在收尾，请稍后再试")
+            phase = .failed(L("上一次配对还在收尾，请稍后再试"))
             log?("wireless pair refused: previous run is still finishing")
             return
         }
@@ -127,7 +127,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
                         guard runGeneration == self.generation else { return }
                         self.pin = pin
                         self.updateActivity(pin: pin,
-                                            status: "在设置 → 隐私与安全性 → 开发者模式里确认配对")
+                                            status: L("在设置 → 隐私与安全性 → 开发者模式里确认配对"))
                         self.log?("wireless pair: PIN shown in app and Live Activity")
                     }
                 }
@@ -144,7 +144,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         cancelFlag.set(true)
         stopAdvertising()
         endBackgroundTask()
-        endActivity(status: "已取消")
+        endActivity(status: L("已取消"))
         phase = .idle
         pin = nil
         serviceName = nil
@@ -159,7 +159,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         cancelFlag.set(true)
         stopAdvertising()
         endBackgroundTask()
-        endActivity(status: "已结束")
+        endActivity(status: L("已结束"))
         phase = .idle
         pin = nil
         serviceName = nil
@@ -172,7 +172,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         switch result {
         case .success(let record):
             phase = .paired
-            endActivity(status: "配对完成")
+            endActivity(status: L("配对完成"))
             log?("wireless pair: completed, record \(record.count) bytes")
             onPaired?(record)
         case .failure(let error):
@@ -180,7 +180,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
                 phase = .idle
             } else {
                 phase = .failed(error.localizedDescription)
-                endActivity(status: "配对失败")
+                endActivity(status: L("配对失败"))
                 log?("wireless pair failed: \(error.localizedDescription)")
             }
         }
@@ -245,10 +245,10 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
             log?("wireless pair: Live Activities disabled, PIN shows in app only")
             return
         }
-        let attributes = PairingActivityAttributes(hostName: Self.displayName)
+        let attributes = PairingActivityAttributes(hostName: Self.displayName, title: L("无线配对"))
         let state = PairingActivityAttributes.ContentState(
             pin: nil,
-            status: "去设置 → 隐私与安全性 → 开发者模式，点 \(Self.displayName) 配对")
+            status: String(format: L("去设置 → 隐私与安全性 → 开发者模式，点 %@ 配对"), String(Self.displayName)))
         do {
             activity = try Activity.request(
                 attributes: attributes,
@@ -312,7 +312,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         }
         if let prepareErr { return .failure(ffiError(prepareErr)) }
         guard let handle, let serviceIDPtr, let txtPtr else {
-            return .failure(Failure(message: "无线配对准备失败：底层库没有返回服务信息"))
+            return .failure(Failure(message: L("无线配对准备失败：底层库没有返回服务信息")))
         }
         defer { pairable_host_free(handle) }
         let serviceID = String(cString: serviceIDPtr)
@@ -330,7 +330,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         // Listener the daemon will connect to once it sees the Bonjour row.
         let listenFd = socket(AF_INET, SOCK_STREAM, 0)
         guard listenFd >= 0 else {
-            return .failure(Failure(message: "无线配对监听失败：\(String(cString: strerror(errno)))"))
+            return .failure(Failure(message: String(format: L("无线配对监听失败：%@"), String(cString: strerror(errno)))))
         }
         defer { close(listenFd) }
         var reuse: Int32 = 1
@@ -346,7 +346,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
             }
         }
         guard bound == 0, listen(listenFd, 1) == 0 else {
-            return .failure(Failure(message: "无线配对监听失败：\(String(cString: strerror(errno)))"))
+            return .failure(Failure(message: String(format: L("无线配对监听失败：%@"), String(cString: strerror(errno)))))
         }
         var boundAddr = sockaddr_in()
         var boundLen = socklen_t(MemoryLayout<sockaddr_in>.size)
@@ -364,17 +364,17 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
         var connFd: Int32 = -1
         while connFd < 0 {
             if cancelFlag.get() {
-                return .failure(Failure(message: "已取消"))
+                return .failure(Failure(message: L("已取消")))
             }
             if ProcessInfo.processInfo.systemUptime > deadline {
-                return .failure(Failure(message: "等了 4 分钟设备还没连上，请确认已在设置 → 隐私与安全性 → 开发者模式里点了 \(displayName)"))
+                return .failure(Failure(message: String(format: L("等了 4 分钟设备还没连上，请确认已在设置 → 隐私与安全性 → 开发者模式里点了 %@"), String(displayName))))
             }
             var pfd = pollfd(fd: listenFd, events: Int16(POLLIN), revents: 0)
             let ready = poll(&pfd, 1, 1000)
             if ready > 0, pfd.revents & Int16(POLLIN) != 0 {
                 connFd = accept(listenFd, nil, nil)
             } else if ready < 0, errno != EINTR {
-                return .failure(Failure(message: "无线配对等待连接失败：\(String(cString: strerror(errno)))"))
+                return .failure(Failure(message: String(format: L("无线配对等待连接失败：%@"), String(cString: strerror(errno)))))
             }
         }
         defer { close(connFd) }
@@ -392,7 +392,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
             return .failure(ffiError(err))
         }
         guard let pairingFile else {
-            return .failure(Failure(message: "无线配对完成但没有拿到配对记录"))
+            return .failure(Failure(message: L("无线配对完成但没有拿到配对记录")))
         }
         defer { rp_pairing_file_free(pairingFile) }
         var recordPtr: UnsafeMutablePointer<UInt8>?
@@ -401,7 +401,7 @@ final class WirelessPairing: NSObject, ObservableObject, NetServiceDelegate {
             return .failure(ffiError(err))
         }
         guard let recordPtr else {
-            return .failure(Failure(message: "配对记录序列化失败"))
+            return .failure(Failure(message: L("配对记录序列化失败")))
         }
         let record = Data(bytes: recordPtr, count: Int(recordLen))
         idevice_data_free(recordPtr, recordLen)

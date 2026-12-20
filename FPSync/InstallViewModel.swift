@@ -133,7 +133,7 @@ final class InstallViewModel: ObservableObject {
     var pairingDetail: String {
         guard let kind = pairingKind else { return L("未配对") }
         let name = pairingName ?? L("配对记录")
-        return "\(kind.rawValue) · \(name) · \(byteCountText(Int64(pairingByteCount)))"
+        return "\(kind.displayName) · \(name) · \(byteCountText(Int64(pairingByteCount)))"
     }
 
     var selectedIPAs: [SelectedIPA] {
@@ -172,7 +172,7 @@ final class InstallViewModel: ObservableObject {
         pairingName = L("已保存的配对文件")
         pairingByteCount = data.count
         excludePairingFromBackup()
-        appendLog("已载入本机保存的配对记录（\(kind.rawValue)，\(data.count) 字节）")
+        appendLog(String(format: L("已载入本机保存的配对记录（%@，%d 字节）"), String(kind.displayName), Int(data.count)))
     }
 
     /// Write the pairing record with file protection and keep it out of backups.
@@ -195,18 +195,18 @@ final class InstallViewModel: ObservableObject {
             let values = try url.resourceValues(forKeys: [.fileSizeKey])
             if let size = values.fileSize, size > maxPairingBytes {
                 importError = String(format: L("文件太大（%d 字节），不是有效的配对文件。"), size)
-                appendLog("导入失败：文件过大（\(size) 字节）")
+                appendLog(String(format: L("导入失败：文件过大（%d 字节）"), Int(size)))
                 return
             }
             let data = try Data(contentsOf: url)
             guard data.count <= maxPairingBytes else {
                 importError = String(format: L("文件太大（%d 字节），不是有效的配对文件。"), data.count)
-                appendLog("导入失败：文件过大（\(data.count) 字节）")
+                appendLog(String(format: L("导入失败：文件过大（%d 字节）"), Int(data.count)))
                 return
             }
             guard let kind = PairingRecord.detectKind(data: data) else {
                 importError = L("这个文件不是配对文件：缺少远程配对或传统配对所需的字段。")
-                appendLog("导入失败：无法识别的配对文件 \(url.lastPathComponent)")
+                appendLog(String(format: L("导入失败：无法识别的配对文件 %@"), String(url.lastPathComponent)))
                 return
             }
             try savePairing(data)
@@ -217,10 +217,10 @@ final class InstallViewModel: ObservableObject {
             pairingByteCount = data.count
             importError = nil
             pairingFeedbackCount += 1
-            appendLog("已导入配对文件 \(url.lastPathComponent)，类型=\(kind.rawValue)，大小=\(data.count) 字节")
+            appendLog(String(format: L("已导入配对文件 %@，类型=%@，大小=%d 字节"), String(url.lastPathComponent), String(kind.displayName), Int(data.count)))
         } catch {
             importError = String(format: L("读取失败：%@"), error.localizedDescription)
-            appendLog("导入失败：\(error.localizedDescription)")
+            appendLog(String(format: L("导入失败：%@"), String(error.localizedDescription)))
         }
     }
 
@@ -229,19 +229,19 @@ final class InstallViewModel: ObservableObject {
     func adoptWirelessPairing(_ data: Data) {
         guard data.count <= maxPairingBytes else {
             importError = String(format: L("无线配对返回的记录过大（%d 字节），已拒绝保存。"), data.count)
-            appendLog("无线配对记录被拒绝：\(data.count) 字节")
+            appendLog(String(format: L("无线配对记录被拒绝：%d 字节"), Int(data.count)))
             return
         }
         guard let kind = PairingRecord.detectKind(data: data) else {
             importError = L("无线配对返回的记录无法识别，请重试或改用导入配对文件。")
-            appendLog("无线配对记录被拒绝：无法识别，\(data.count) 字节")
+            appendLog(String(format: L("无线配对记录被拒绝：无法识别，%d 字节"), Int(data.count)))
             return
         }
         do {
             try savePairing(data)
         } catch {
             importError = String(format: L("配对记录保存失败：%@"), error.localizedDescription)
-            appendLog("无线配对记录保存失败：\(error.localizedDescription)")
+            appendLog(String(format: L("无线配对记录保存失败：%@"), String(error.localizedDescription)))
             return
         }
         if pairingData != data { clearStoredAuthorization() }
@@ -251,7 +251,7 @@ final class InstallViewModel: ObservableObject {
         pairingByteCount = data.count
         importError = nil
         pairingFeedbackCount += 1
-        appendLog("已保存无线配对记录，类型=\(kind.rawValue)，大小=\(data.count) 字节")
+        appendLog(String(format: L("已保存无线配对记录，类型=%@，大小=%d 字节"), String(kind.displayName), Int(data.count)))
     }
 
     func clearPairing() {
@@ -261,7 +261,7 @@ final class InstallViewModel: ObservableObject {
         pairingName = nil
         pairingByteCount = 0
         clearStoredAuthorization()
-        appendLog("已清除配对记录")
+        appendLog(L("已清除配对记录"))
     }
 
     private func clearStoredAuthorization() {
@@ -270,7 +270,7 @@ final class InstallViewModel: ObservableObject {
         authorizedUDID = nil
         UserDefaults.standard.removeObject(forKey: "lastAuthorizedAt")
         UserDefaults.standard.removeObject(forKey: "lastAuthorizedUDID")
-        appendLog("已清除旧的设备授权状态")
+        appendLog(L("已清除旧的设备授权状态"))
     }
 
     // MARK: - Imported IPA library
@@ -299,7 +299,7 @@ final class InstallViewModel: ObservableObject {
             selectedIPAIDs.formUnion(added.map(\.id))
             persistSelection()
             for item in added {
-                appendLog("已导入 IPA：\(item.originalName)，大小 \(byteCountText(item.byteCount))")
+                appendLog(String(format: L("已导入 IPA：%@，大小 %@"), String(item.originalName), String(byteCountText(item.byteCount))))
             }
         }
     }
@@ -330,7 +330,7 @@ final class InstallViewModel: ObservableObject {
             for (record, error) in outcomes {
                 if let record {
                     newIDs.insert(record.id)
-                    self.appendLog("已导入 IPA：\(record.originalName)，大小 \(byteCountText(record.byteCount))")
+                    self.appendLog(String(format: L("已导入 IPA：%@，大小 %@"), String(record.originalName), String(byteCountText(record.byteCount))))
                 } else if let error {
                     failures.append(error)
                 }
@@ -382,13 +382,13 @@ final class InstallViewModel: ObservableObject {
         guard let configuration = makeConfiguration(skipAuthorization: skipAuthorization) else {
             installError = L("尚未配对。请先在“设置”里完成无线配对或导入配对文件。")
             failureFeedbackCount += 1
-            appendLog("无法开始安装：缺少配对记录")
+            appendLog(L("无法开始安装：缺少配对记录"))
             return
         }
         if case .ipaFile(let url) = source, !FileManager.default.fileExists(atPath: url.path) {
             installError = L("所选 IPA 文件已不可用，请重新选择。")
             failureFeedbackCount += 1
-            appendLog("无法开始安装：IPA 文件不存在")
+            appendLog(L("无法开始安装：IPA 文件不存在"))
             return
         }
 
@@ -415,9 +415,8 @@ final class InstallViewModel: ObservableObject {
                                          lockdownPort: configuration.lockdownPort,
                                          remotePairingPort: configuration.remotePairingPort)
 
-        appendLog("=== 开始安装 \(source.displayName) ===")
-        appendLog("对端 \(configuration.peerIP)，lockdown 端口 \(configuration.lockdownPort)，"
-            + "远程配对端口 \(configuration.remotePairingPort)，配对方式=\(configuration.pairingKind.rawValue)")
+        appendLog(String(format: L("=== 开始安装 %@ ==="), String(source.displayName)))
+        appendLog(String(format: L("对端 %@，lockdown 端口 %d，远程配对端口 %d，配对方式=%@"), String(configuration.peerIP), Int(configuration.lockdownPort), Int(configuration.remotePairingPort), String(configuration.pairingKind.displayName)))
 
         DispatchQueue.global(qos: .userInitiated).async { [weak self] in
             InstallEngine.run(configuration: configuration, source: source, cancelToken: token) { event in
@@ -452,13 +451,13 @@ final class InstallViewModel: ObservableObject {
         for item in items where !FileManager.default.fileExists(atPath: item.fileURL.path) {
             installError = L("所选 IPA 文件已不可用，请重新选择。")
             failureFeedbackCount += 1
-            appendLog("无法开始批量安装：IPA 文件不存在 \(item.originalName)")
+            appendLog(String(format: L("无法开始批量安装：IPA 文件不存在 %@"), String(item.originalName)))
             return
         }
         guard let configuration = makeConfiguration(skipAuthorization: hasStoredAuthorization) else {
             installError = L("尚未配对。请先在“设置”里完成无线配对或导入配对文件。")
             failureFeedbackCount += 1
-            appendLog("无法开始安装：缺少配对记录")
+            appendLog(L("无法开始安装：缺少配对记录"))
             return
         }
 
@@ -484,9 +483,8 @@ final class InstallViewModel: ObservableObject {
         lastRunConfig = RunConfiguration(peerIP: configuration.peerIP,
                                          lockdownPort: configuration.lockdownPort,
                                          remotePairingPort: configuration.remotePairingPort)
-        appendLog("=== 开始批量安装 \(items.count) 个 IPA ===")
-        appendLog("对端 \(configuration.peerIP)，lockdown 端口 \(configuration.lockdownPort)，"
-            + "远程配对端口 \(configuration.remotePairingPort)，配对方式=\(configuration.pairingKind.rawValue)")
+        appendLog(String(format: L("=== 开始批量安装 %d 个 IPA ==="), Int(items.count)))
+        appendLog(String(format: L("对端 %@，lockdown 端口 %d，远程配对端口 %d，配对方式=%@"), String(configuration.peerIP), Int(configuration.lockdownPort), Int(configuration.remotePairingPort), String(configuration.pairingKind.displayName)))
 
         Task { @MainActor [weak self] in
             guard let self else { return }
@@ -520,7 +518,7 @@ final class InstallViewModel: ObservableObject {
         itemProgress = 0
         receivedFinished = false
         progress = Double(index) / Double(max(1, total))
-        appendLog("=== 开始安装 \(source.displayName)（\(index + 1)/\(total)） ===")
+        appendLog(String(format: L("=== 开始安装 %@（%d/%d） ==="), String(source.displayName), Int(index + 1), Int(total)))
     }
 
     /// Re-run only the AirFair authorization sync (no IPA install).
@@ -572,7 +570,7 @@ final class InstallViewModel: ObservableObject {
         cancelRequested = true
         stageMessage = L("正在取消安装…")
         currentCancel?.cancel()
-        appendLog("已请求取消安装")
+        appendLog(L("已请求取消安装"))
     }
 
     func retryLastInstall() {
@@ -645,9 +643,9 @@ final class InstallViewModel: ObservableObject {
                 stageMessage = report.message
                 updateItemProgress(1)
                 if report.installed {
-                    appendLog("=== 安装完成：\(report.appName) ===")
+                    appendLog(String(format: L("=== 安装完成：%@ ==="), String(report.appName)))
                 } else {
-                    appendLog("=== 安装未完成：\(report.appName)：\(report.message) ===")
+                    appendLog(String(format: L("=== 安装未完成：%@：%@ ==="), String(report.appName), String(report.message)))
                 }
                 if let continuation = batchContinuation {
                     batchContinuation = nil
@@ -668,7 +666,7 @@ final class InstallViewModel: ObservableObject {
                 appendLog("=== \(doneLabel)：\(report.appName) ===")
             } else {
                 let trimmed = report.message.trimmingCharacters(in: .whitespacesAndNewlines)
-                if trimmed == "已取消" || (cancelRequested && trimmed.isEmpty) {
+                if trimmed == L("已取消") || (cancelRequested && trimmed.isEmpty) {
                     installError = L("已取消安装")
                 } else {
                     installError = trimmed.isEmpty ? L("安装未完成，请查看日志了解详情。") : trimmed
@@ -698,7 +696,7 @@ final class InstallViewModel: ObservableObject {
             installError = (token.isCancelled || cancelRequested)
                 ? L("已取消安装") : L("安装未完成，请查看日志了解详情。")
             failureFeedbackCount += 1
-            appendLog("=== 批量安装结束：\(installError ?? "") ===")
+            appendLog(String(format: L("=== 批量安装结束：%@ ==="), String(installError ?? "")))
             return
         }
         let successCount = batchReports.filter { $0.installed }.count
@@ -715,9 +713,9 @@ final class InstallViewModel: ObservableObject {
             failureFeedbackCount += 1
         }
         if token.isCancelled || cancelRequested {
-            appendLog("批量安装已取消，剩余项目未安装")
+            appendLog(L("批量安装已取消，剩余项目未安装"))
         }
-        appendLog("=== 批量安装完成：成功 \(successCount) 个，失败 \(failedCount) 个 ===")
+        appendLog(String(format: L("=== 批量安装完成：成功 %d 个，失败 %d 个 ==="), Int(successCount), Int(failedCount)))
     }
 
     /// Global 0...1 span owned by each stage, so the progress bar runs
@@ -770,7 +768,7 @@ final class InstallViewModel: ObservableObject {
             installError = L("安装未完成，请查看日志了解详情。")
         }
         failureFeedbackCount += 1
-        appendLog("=== 安装结束：\(installError ?? "") ===")
+        appendLog(String(format: L("=== 安装结束：%@ ==="), String(installError ?? "")))
     }
 
     private func makeConfiguration(skipAuthorization: Bool = false) -> InstallEngine.Configuration? {
@@ -810,29 +808,25 @@ final class InstallViewModel: ObservableObject {
     func exportLogText() -> String {
         let device = UIDevice.current
         var header: [String] = []
-        header.append("\(appDisplayName) 安装日志")
-        header.append("App 版本: \(appDisplayName) \(appVersionText)")
-        header.append("系统: \(device.systemName) \(device.systemVersion) "
-            + "(\(ProcessInfo.processInfo.operatingSystemVersionString))")
-        header.append("设备: \(device.model)")
-        header.append("配对方式: \(pairingKind?.rawValue ?? "未配对")"
+        header.append(String(format: L("%@ 安装日志"), String(appDisplayName)))
+        header.append(String(format: L("App 版本: %@ %@"), String(appDisplayName), String(appVersionText)))
+        header.append(String(format: L("系统: %@ %@ (%@)"), String(device.systemName), String(device.systemVersion), String(ProcessInfo.processInfo.operatingSystemVersionString)))
+        header.append(String(format: L("设备: %@"), String(device.model)))
+        header.append(String(format: L("配对方式: %@"), String(pairingKind?.displayName ?? L("未配对")))
             + (pairingName.map { "（\($0)）" } ?? ""))
         if let config = lastRunConfig {
-            header.append("隧道: 对端 \(config.peerIP)，lockdown 端口 \(config.lockdownPort)，"
-                + "远程配对端口 \(config.remotePairingPort)")
+            header.append(String(format: L("隧道: 对端 %@，lockdown 端口 %d，远程配对端口 %d"), String(config.peerIP), Int(config.lockdownPort), Int(config.remotePairingPort)))
         } else {
             let defaults = UserDefaults.standard
             let rawIP = (defaults.string(forKey: "peerIP") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let lockdown = (defaults.string(forKey: "lockdownPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             let remote = (defaults.string(forKey: "remotePairingPort") ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
-            header.append("隧道: 对端 \(rawIP.isEmpty ? "10.7.0.1" : rawIP)，"
-                + "lockdown 端口 \(lockdown.isEmpty ? "62078" : lockdown)，"
-                + "远程配对端口 \(remote.isEmpty ? "49152" : remote)")
+            header.append(String(format: L("隧道: 对端 %@，lockdown 端口 %@，远程配对端口 %@"), String(rawIP.isEmpty ? "10.7.0.1" : rawIP), String(lockdown.isEmpty ? "62078" : lockdown), String(remote.isEmpty ? "49152" : remote)))
         }
-        header.append("内置回环: \(loopback.isAvailable ? loopback.statusTitle : "不可用")"
-            + "（配对端口探测：\(loopback.tunnelReachable ? "可达" : "不可达")）")
-        header.append("Wi-Fi: \(RemotePairingPortResolver.hasWiFiInterface() ? "已连接" : "未连接")")
-        header.append("导出时间: \(DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .medium))")
+        header.append(String(format: L("内置回环: %@"), String(loopback.isAvailable ? loopback.statusTitle : L("不可用")))
+            + String(format: L("（配对端口探测：%@）"), String(loopback.tunnelReachable ? L("可达") : L("不可达"))))
+        header.append(String(format: L("Wi-Fi: %@"), String(RemotePairingPortResolver.hasWiFiInterface() ? L("已连接") : L("未连接"))))
+        header.append(String(format: L("导出时间: %@"), String(DateFormatter.localizedString(from: Date(), dateStyle: .medium, timeStyle: .medium))))
         header.append(String(repeating: "-", count: 36))
         return (header + [logText]).joined(separator: "\n")
     }

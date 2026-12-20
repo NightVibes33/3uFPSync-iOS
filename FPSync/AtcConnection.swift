@@ -57,7 +57,7 @@ final class AtcConnection {
         self.closeState = state
         let innerHandle = AtcConnection.innerStreamHandle(adapterStream)
         if innerHandle == nil {
-            log("ATC adapter 流句柄解包失败（ReadWriteOpaque 为空）")
+            log(L("ATC adapter 流句柄解包失败（ReadWriteOpaque 为空）"))
         }
         self.readChunk = {
             guard let innerHandle else { return nil }
@@ -68,7 +68,7 @@ final class AtcConnection {
                 let detail = AtcConnection.describe(err)
                 idevice_error_free(err)
                 if !state.isClosed {
-                    log("ATC adapter_recv 失败：\(detail)")
+                    log(String(format: L("ATC adapter_recv 失败：%@"), String(detail)))
                 }
                 return nil
             }
@@ -76,8 +76,8 @@ final class AtcConnection {
             return Data(buffer[0..<Int(received)])
         }
         self.writeChunk = { data in
-            guard let innerHandle else { return "adapter 流句柄为空" }
-            if state.isClosed { return "连接已关闭" }
+            guard let innerHandle else { return L("adapter 流句柄为空") }
+            if state.isClosed { return L("连接已关闭") }
             let bytes = [UInt8](data)
             let err = bytes.withUnsafeBufferPointer { buf in
                 adapter_send(innerHandle, buf.baseAddress, UInt(buf.count))
@@ -110,14 +110,14 @@ final class AtcConnection {
             return Data(buffer[0..<n])
         }
         self.writeChunk = { data in
-            if state.isClosed { return "连接已关闭" }
+            if state.isClosed { return L("连接已关闭") }
             let bytes = [UInt8](data)
             var sent = 0
             while sent < bytes.count {
                 let n = bytes.withUnsafeBufferPointer { buf -> Int in
                     Darwin.send(socket, buf.baseAddress! + sent, bytes.count - sent, 0)
                 }
-                if n <= 0 { return "socket send 失败（errno \(errno)）" }
+                if n <= 0 { return String(format: L("socket send 失败（errno %d）"), Int(errno)) }
                 sent += n
             }
             return nil
@@ -146,7 +146,7 @@ final class AtcConnection {
     /// read returns. Safe to call more than once.
     func forceClose() {
         guard closeState.markClosed() else { return }
-        log("ATC 强制关闭连接（超时或取消）")
+        log(L("ATC 强制关闭连接（超时或取消）"))
         closeTransport()
     }
 
@@ -157,7 +157,7 @@ final class AtcConnection {
             case .frame(let dict):
                 return dict
             case .invalid(let reason):
-                log("ATC 帧错误：\(reason)")
+                log(String(format: L("ATC 帧错误：%@"), String(reason)))
                 return nil
             case .needMore:
                 break
@@ -179,7 +179,7 @@ final class AtcConnection {
             body = try PropertyListSerialization.data(
                 fromPropertyList: message, format: .xml, options: 0)
         } catch {
-            return "编码 RSD plist 失败：\(error.localizedDescription)"
+            return String(format: L("编码 RSD plist 失败：%@"), String(error.localizedDescription))
         }
         var frame = Data()
         let count = body.count
@@ -202,7 +202,7 @@ final class AtcConnection {
                     | (UInt32(pending[base + 2]) << 8)
                     | UInt32(pending[base + 3])
                 if length == 0 || length > 16 * 1024 * 1024 {
-                    return .failure("RSD 帧长度异常：\(length)")
+                    return .failure(String(format: L("RSD 帧长度异常：%d"), Int(length)))
                 }
                 if pending.count >= 4 + Int(length) {
                     let start = pending.startIndex
@@ -212,14 +212,14 @@ final class AtcConnection {
                         let plist = try PropertyListSerialization.propertyList(
                             from: body, options: [], format: nil)
                         if let dict = plist as? [String: Any] { return .frame(dict) }
-                        return .failure("RSD 回复不是字典 plist")
+                        return .failure(L("RSD 回复不是字典 plist"))
                     } catch {
-                        return .failure("RSD plist 解析失败：\(error.localizedDescription)")
+                        return .failure(String(format: L("RSD plist 解析失败：%@"), String(error.localizedDescription)))
                     }
                 }
             }
             guard let chunk = readChunk(), !chunk.isEmpty else {
-                return .failure("读取 RSD 回复失败（连接关闭或超时）")
+                return .failure(L("读取 RSD 回复失败（连接关闭或超时）"))
             }
             pending.append(chunk)
         }
@@ -231,9 +231,9 @@ final class AtcConnection {
         do {
             frame = try AtcFraming.encode(command: command, session: session, params: params)
         } catch {
-            return "编码 ATC plist 失败：\(error.localizedDescription)"
+            return String(format: L("编码 ATC plist 失败：%@"), String(error.localizedDescription))
         }
-        log("ATC → \(command) session=\(session) \(frame.count - 4) 字节")
+        log(String(format: L("ATC → %@ session=%d %d 字节"), String(command), Int(session), Int(frame.count - 4)))
         return writeChunk(frame)
     }
 
@@ -336,10 +336,10 @@ enum AtcHandshake {
             if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
             guard let message = connection.nextFrame() else {
                 if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
-                log("ATC 启动消息：没有更多数据（第 \(index) 条后停止）")
+                log(String(format: L("ATC 启动消息：没有更多数据（第 %d 条后停止）"), Int(index)))
                 break
             }
-            let command = message["Command"] as? String ?? "(无 Command)"
+            let command = message["Command"] as? String ?? L("(无 Command)")
             log("ATC ← startup[\(index)] \(summary(message))")
             if command == "Ping" {
                 replyPong(connection, to: message, log: log)
@@ -355,7 +355,7 @@ enum AtcHandshake {
                 break
             }
         }
-        log("ATC 启动序列完成 sawSyncAllowed=\(sawAllowed)")
+        log(String(format: L("ATC 启动序列完成 sawSyncAllowed=%@"), String(sawAllowed)))
 
         if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
 
@@ -372,7 +372,7 @@ enum AtcHandshake {
             "DataclassAnchors": [String: Any](),
         ]
         if let error = connection.send(command: "RequestingSync", session: 1, params: params) {
-            return .failure(Failure(message: "发送 RequestingSync 失败：\(error)"))
+            return .failure(Failure(message: String(format: L("发送 RequestingSync 失败：%@"), String(describing: error))))
         }
 
         // 3. Wait for ReadyForSync, answering keepalive pings on the way.
@@ -380,10 +380,10 @@ enum AtcHandshake {
             if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
             guard let message = connection.nextFrame() else {
                 if let failure = abortFailure(cancelToken: cancelToken, deadline: deadline, connection: connection, timeout: timeout) { return .failure(failure) }
-                log("ATC：等待 ReadyForSync 时没有更多数据")
+                log(L("ATC：等待 ReadyForSync 时没有更多数据"))
                 break
             }
-            let command = message["Command"] as? String ?? "(无 Command)"
+            let command = message["Command"] as? String ?? L("(无 Command)")
             log("ATC ← sync[\(index)] \(summary(message))")
             if command == "Ping" {
                 replyPong(connection, to: message, log: log)
@@ -391,10 +391,10 @@ enum AtcHandshake {
             }
             if command == "SyncFailed" {
                 let code = errorCode(from: message).map { "\($0)" } ?? "nil"
-                return .failure(Failure(message: "ATC 返回 SyncFailed（ErrorCode \(code)）"))
+                return .failure(Failure(message: String(format: L("ATC 返回 SyncFailed（ErrorCode %@）"), code)))
             }
             if command == "SyncFinished" {
-                return .failure(Failure(message: "ATC 返回 SyncFinished，没有进入 ReadyForSync"))
+                return .failure(Failure(message: L("ATC 返回 SyncFinished，没有进入 ReadyForSync")))
             }
             if command == "ReadyForSync" {
                 let params = message["Params"] as? [String: Any]
@@ -404,14 +404,14 @@ enum AtcHandshake {
                 log("ReadyForSync DataclassAnchors=\(params?["DataclassAnchors"].map { "\($0)" } ?? "[:]")")
                 let readyGrappa = info?["Grappa"] as? Data
                 if let readyGrappa {
-                    log("ReadyForSync DeviceInfo.Grappa=\(readyGrappa.count) 字节 \(hexPrefix(readyGrappa))")
+                    log(String(format: L("ReadyForSync DeviceInfo.Grappa=%d 字节 %@"), Int(readyGrappa.count), String(hexPrefix(readyGrappa))))
                 } else {
-                    log("ReadyForSync 里没有 DeviceInfo.Grappa")
+                    log(L("ReadyForSync 里没有 DeviceInfo.Grappa"))
                 }
                 return .success(Outcome(readyGrappa: readyGrappa))
             }
         }
-        return .failure(Failure(message: "已发送 RequestingSync，但没等到 ReadyForSync"))
+        return .failure(Failure(message: L("已发送 RequestingSync，但没等到 ReadyForSync")))
     }
 
     /// Send `FinishedSyncingMetadata` and wait briefly for `SyncFinished`.
@@ -424,7 +424,7 @@ enum AtcHandshake {
             "DataclassAnchors": ["Data": "0", "Book": "0", "Media": "0"],
         ]
         if let error = connection.send(command: "FinishedSyncingMetadata", session: 1, params: params) {
-            return .failure(Failure(message: "发送 FinishedSyncingMetadata 失败：\(error)"))
+            return .failure(Failure(message: String(format: L("发送 FinishedSyncingMetadata 失败：%@"), String(describing: error))))
         }
         let deadline = ProcessInfo.processInfo.systemUptime + timeout
         let watchdog = ConnectionWatchdog(connection: connection, cancelToken: cancelToken,
@@ -433,15 +433,15 @@ enum AtcHandshake {
         var sawSyncFinished = false
         for index in 0..<5 {
             if cancelToken.isCancelled {
-                return .failure(Failure(message: "已取消"))
+                return .failure(Failure(message: L("已取消")))
             }
             guard let message = connection.nextFrame() else {
                 if cancelToken.isCancelled {
-                    return .failure(Failure(message: "已取消"))
+                    return .failure(Failure(message: L("已取消")))
                 }
                 if connection.wasForceClosed
                     || ProcessInfo.processInfo.systemUptime >= deadline {
-                    return .failure(Failure(message: "等待 SyncFinished 超时（\(Int(timeout)) 秒）"))
+                    return .failure(Failure(message: String(format: L("等待 SyncFinished 超时（%d 秒）"), Int(timeout))))
                 }
                 break
             }
@@ -452,7 +452,7 @@ enum AtcHandshake {
             }
         }
         if !sawSyncFinished {
-            log("ATC 未返回 SyncFinished（连接已关闭或达到读取上限），按已完成处理")
+            log(L("ATC 未返回 SyncFinished（连接已关闭或达到读取上限），按已完成处理"))
         }
         return .success(())
     }
@@ -478,7 +478,7 @@ enum AtcHandshake {
             "Request": "RSDCheckin",
         ]
         if let error = connection.sendBigEndianPlist(request) {
-            return .failure(Failure(message: "发送 RSDCheckin 失败：\(error)"))
+            return .failure(Failure(message: String(format: L("发送 RSDCheckin 失败：%@"), String(describing: error))))
         }
         switch readCheckinReply(connection: connection, cancelToken: cancelToken,
                                 deadline: deadline, timeout: timeout) {
@@ -486,7 +486,7 @@ enum AtcHandshake {
             return .failure(failure)
         case .success(let reply):
             if let request = reply["Request"] as? String, request != "RSDCheckin" {
-                return .failure(Failure(message: "RSDCheckin 回复异常：Request=\(request)"))
+                return .failure(Failure(message: String(format: L("RSDCheckin 回复异常：Request=%@"), String(request))))
             }
         }
         switch readCheckinReply(connection: connection, cancelToken: cancelToken,
@@ -495,10 +495,10 @@ enum AtcHandshake {
             return .failure(failure)
         case .success(let reply):
             if let request = reply["Request"] as? String, request != "StartService" {
-                return .failure(Failure(message: "RSD 服务启动回复异常：Request=\(request)"))
+                return .failure(Failure(message: String(format: L("RSD 服务启动回复异常：Request=%@"), String(request))))
             }
         }
-        log("RSDCheckin 完成")
+        log(L("RSDCheckin 完成"))
         return .success(())
     }
 
@@ -515,10 +515,10 @@ enum AtcHandshake {
                                           connection: connection, timeout: timeout) {
                 return .failure(failure)
             }
-            return .failure(Failure(message: "RSDCheckin 失败：\(message)"))
+            return .failure(Failure(message: String(format: L("RSDCheckin 失败：%@"), String(message))))
         case .frame(let reply):
             if let error = reply["Error"] {
-                return .failure(Failure(message: "RSDCheckin 返回错误：\(error)"))
+                return .failure(Failure(message: String(format: L("RSDCheckin 返回错误：%@"), String(describing: error))))
             }
             return .success(reply)
         }
@@ -526,9 +526,9 @@ enum AtcHandshake {
 
     private static func abortFailure(cancelToken: CancelToken, deadline: TimeInterval,
                                      connection: AtcConnection, timeout: TimeInterval) -> Failure? {
-        if cancelToken.isCancelled { return Failure(message: "已取消") }
+        if cancelToken.isCancelled { return Failure(message: L("已取消")) }
         if ProcessInfo.processInfo.systemUptime >= deadline || connection.wasForceClosed {
-            return Failure(message: "ATC 握手超时（\(Int(timeout)) 秒）")
+            return Failure(message: String(format: L("ATC 握手超时（%d 秒）"), Int(timeout)))
         }
         return nil
     }
@@ -537,12 +537,12 @@ enum AtcHandshake {
                                   log: @escaping (String) -> Void) {
         let session = (message["Session"] as? Int) ?? 1
         if let error = connection.send(command: "Pong", session: session, params: nil) {
-            log("ATC 回 Pong 失败：\(error)")
+            log(String(format: L("ATC 回 Pong 失败：%@"), String(describing: error)))
         }
     }
 
     private static func summary(_ message: [String: Any]) -> String {
-        let command = message["Command"] as? String ?? "(无 Command)"
+        let command = message["Command"] as? String ?? L("(无 Command)")
         let session = message["Session"].map { "\($0)" } ?? "nil"
         var extra: [String] = []
         if let id = message["Id"] { extra.append("Id=\(id)") }

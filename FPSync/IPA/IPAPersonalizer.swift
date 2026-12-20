@@ -25,29 +25,29 @@ enum IPAPersonalizerError: LocalizedError {
     var errorDescription: String? {
         switch self {
         case .invalidInput(let message):
-            return "输入 IPA 无效：\(message)"
+            return String(format: L("输入 IPA 无效：%@"), String(message))
         case .invalidZIP(let message):
-            return "ZIP 格式错误：\(message)"
+            return String(format: L("ZIP 格式错误：%@"), String(message))
         case .zip64Unsupported:
-            return "不支持 ZIP64 格式的 IPA"
+            return L("不支持 ZIP64 格式的 IPA")
         case .unsafePath(let name):
-            return "IPA 包含不安全的路径：\(name)"
+            return String(format: L("IPA 包含不安全的路径：%@"), String(name))
         case .duplicateEntry(let name):
-            return "IPA 包含重复条目：\(name)"
+            return String(format: L("IPA 包含重复条目：%@"), String(name))
         case .unsupported(let message):
-            return "不支持：\(message)"
+            return String(format: L("不支持：%@"), String(message))
         case .sinfMalformed(let message):
-            return "SINF 结构无效：\(message)"
+            return String(format: L("SINF 结构无效：%@"), String(message))
         case .sinfNotC1F2:
-            return "该 IPA 的 SINF 不是 c1f2 凭证加密"
+            return L("该 IPA 的 SINF 不是 c1f2 凭证加密")
         case .unencryptedIPA:
-            return "仅支持 App Store 下架的加密 IPA；未加密或已解密的 IPA 不提供安装"
+            return L("仅支持 App Store 下架的加密 IPA；未加密或已解密的 IPA 不提供安装")
         case .cryptoFailed(let message):
-            return "AES/MD5 加解密失败：\(message)"
+            return String(format: L("AES/MD5 加解密失败：%@"), String(message))
         case .ioFailed(let message):
-            return "读写文件失败：\(message)"
+            return String(format: L("读写文件失败：%@"), String(message))
         case .sourceCredentialMismatch:
-            return "该 IPA 的 SINF 无法用 c1f2 或提供的源凭证解密"
+            return L("该 IPA 的 SINF 无法用 c1f2 或提供的源凭证解密")
         }
     }
 }
@@ -65,17 +65,17 @@ enum IPAPersonalizer {
                             outputURL: URL,
                             sourceCredentialHex: String? = nil,
                             log: @escaping (String) -> Void) throws -> IPAPersonalizeResult {
-        log("打开 IPA：\(ipaURL.lastPathComponent)")
+        log(String(format: L("打开 IPA：%@"), String(ipaURL.lastPathComponent)))
         let trimmedSource = sourceCredentialHex?.trimmingCharacters(in: .whitespacesAndNewlines)
         let candidateSource = (trimmedSource?.isEmpty ?? true) ? nil : trimmedSource
         let sourceCredential: String?
         if let candidateSource {
             if (try? SINFProcessor.credentialBytes(candidateSource)) != nil {
                 sourceCredential = candidateSource
-                log("已提供源凭证（\(candidateSource.count) 位十六进制），仅在 c1f2 无法解开 priv 时使用")
+                log(String(format: L("已提供源凭证（%d 位十六进制），仅在 c1f2 无法解开 priv 时使用"), Int(candidateSource.count)))
             } else {
                 sourceCredential = nil
-                log("源凭证格式无效（需 32 位十六进制），已忽略")
+                log(L("源凭证格式无效（需 32 位十六进制），已忽略"))
             }
         } else {
             sourceCredential = nil
@@ -86,14 +86,14 @@ enum IPAPersonalizer {
         } catch let error as IPAPersonalizerError {
             throw error
         } catch {
-            throw IPAPersonalizerError.ioFailed("无法打开 \(ipaURL.path)：\(error.localizedDescription)")
+            throw IPAPersonalizerError.ioFailed(String(format: L("无法打开 %@：%@"), String(ipaURL.path), String(error.localizedDescription)))
         }
         defer { archive.close() }
 
         let sinfIndices = archive.entries.indices.filter {
             archive.entries[$0].nameString.lowercased().hasSuffix(".sinf")
         }
-        log("发现 \(sinfIndices.count) 个 SINF")
+        log(String(format: L("发现 %d 个 SINF"), Int(sinfIndices.count)))
 
         var replacements: [Int: Data] = [:]
         var modifiedCount = 0
@@ -110,21 +110,21 @@ enum IPAPersonalizer {
             if outcome.modified {
                 replacements[index] = outcome.data
                 modifiedCount += 1
-                log("已重新个性化：\(entry.nameString)（\(oldData.count) → \(outcome.data.count) 字节）")
+                log(String(format: L("已重新个性化：%@（%d → %d 字节）"), String(entry.nameString), Int(oldData.count), Int(outcome.data.count)))
             } else {
                 skippedCount += 1
-                log("已是目标 selector，跳过：\(entry.nameString)")
+                log(String(format: L("已是目标 selector，跳过：%@"), String(entry.nameString)))
             }
         }
 
         let metadata = readInfoPlistMetadata(from: archive, log: log)
 
         guard !sinfIndices.isEmpty else {
-            log("IPA 中没有 SINF：拒绝安装未加密 / 已解密的 IPA")
+            log(L("IPA 中没有 SINF：拒绝安装未加密 / 已解密的 IPA"))
             throw IPAPersonalizerError.unencryptedIPA
         }
         try ZipArchive.writeRewritten(archive: archive, replacements: replacements, outputURL: outputURL, log: log)
-        log("已输出：\(outputURL.path)")
+        log(String(format: L("已输出：%@"), String(outputURL.path)))
 
         return IPAPersonalizeResult(
             bundleIdentifier: metadata.bundleIdentifier,
@@ -147,7 +147,7 @@ enum IPAPersonalizer {
             let displayName = (dict["CFBundleDisplayName"] as? String) ?? (dict["CFBundleName"] as? String)
             return (bundleID, displayName)
         } catch {
-            log("读取 Info.plist 失败（忽略）：\(error.localizedDescription)")
+            log(String(format: L("读取 Info.plist 失败（忽略）：%@"), String(error.localizedDescription)))
             return (nil, nil)
         }
     }

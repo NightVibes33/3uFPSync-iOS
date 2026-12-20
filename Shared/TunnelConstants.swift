@@ -15,5 +15,5 @@ enum TunnelConstants {
     /// resolved (it is normally read from PlugIns/FPSyncTunnel.appex).
     static let providerBundleID = "com.sociart.fpsync.tunnel"
     static let extensionBundleName = "FPSyncTunnel.appex"
-    static let configurationName = "3uFPSync-iOS 内置回环"
+    static var configurationName: String { L("3uFPSync-iOS 内置回环") }
 }

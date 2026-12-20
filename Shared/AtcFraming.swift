@@ -35,7 +35,7 @@ enum AtcFraming {
             | (UInt32(pending[base + 2]) << 16)
             | (UInt32(pending[base + 3]) << 24)
         guard length > 0, Int(length) <= maxFrameLength else {
-            return .invalid("帧长度异常：\(length)")
+            return .invalid(String(format: L("帧长度异常：%d"), Int(length)))
         }
         guard pending.count >= 4 + Int(length) else { return .needMore }
         let start = pending.startIndex
@@ -45,11 +45,11 @@ enum AtcFraming {
             let plist = try PropertyListSerialization.propertyList(
                 from: body, options: [], format: nil)
             guard let dict = plist as? [String: Any] else {
-                return .invalid("不是字典 plist（\(body.count) 字节）")
+                return .invalid(String(format: L("不是字典 plist（%d 字节）"), Int(body.count)))
             }
             return .frame(dict)
         } catch {
-            return .invalid("plist 解析失败：\(error.localizedDescription)")
+            return .invalid(String(format: L("plist 解析失败：%@"), String(error.localizedDescription)))
         }
     }
 }

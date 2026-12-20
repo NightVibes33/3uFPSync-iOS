@@ -216,7 +216,7 @@ struct InstallView: View {
 
     private var pairingChip: some View {
         StatusChip(text: model.hasPairing
-                    ? "\(L("已配对")) · \(model.pairingKind?.rawValue ?? "")"
+                    ? String(format: L("已配对 · %@"), model.pairingKind?.displayName ?? "")
                     : L("未配对"),
                    symbol: model.hasPairing ? "key.fill" : "key",
                    tint: model.hasPairing ? Theme.accent : Color.secondary)

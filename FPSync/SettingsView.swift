@@ -173,7 +173,7 @@ struct SettingsView: View {
 
             if model.hasPairing {
                 LabeledContent(L("配对类型")) {
-                    Text(model.pairingKind?.rawValue ?? L("已配对"))
+                    Text(model.pairingKind?.displayName ?? L("已配对"))
                         .foregroundStyle(.primary)
                 }
                 LabeledContent(L("配对来源")) {
