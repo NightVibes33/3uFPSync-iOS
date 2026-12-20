@@ -8,7 +8,7 @@ BOOL FPOpenMainApp(NSURL *url) {
         Class workspaceClass = NSClassFromString(@"LSApplicationWorkspace");
         if (!workspaceClass) { return NO; }
         SEL defaultSel = sel_registerName("defaultWorkspace");
-        if (!((id)workspaceClass).class || !class_getClassMethod(workspaceClass, defaultSel)) { return NO; }
+        if (!class_getClassMethod(workspaceClass, defaultSel)) { return NO; }
         id workspace = ((id (*)(id, SEL))objc_msgSend)(workspaceClass, defaultSel);
         if (!workspace) { return NO; }
 
