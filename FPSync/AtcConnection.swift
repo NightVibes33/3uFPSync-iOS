@@ -391,7 +391,7 @@ enum AtcHandshake {
             }
             if command == "SyncFailed" {
                 let code = errorCode(from: message).map { "\($0)" } ?? "nil"
-                return .failure(Failure(message: String(format: L("ATC 返回 SyncFailed（ErrorCode %d）"), Int(code))))
+                return .failure(Failure(message: String(format: L("ATC 返回 SyncFailed（ErrorCode %@）"), code)))
             }
             if command == "SyncFinished" {
                 return .failure(Failure(message: L("ATC 返回 SyncFinished，没有进入 ReadyForSync")))
